@@ -34,7 +34,7 @@ The harness from the real-site scans recorded every request, CPU-heavy step, eve
 - **DNS throughput.** The link stage resolved names in a median of 2 s on Site D. A 50-thread resolver pool made each lookup slower, not the stage faster: the system resolver handled about 60 to 70 lookups per second either way.
 - **Throttling on Site E.** In run 1 the page stage ran at about 3,000 pages per minute for five minutes, then the main shop host answered with 503 and 429 and the stage took 21 minutes. The scanner sent at most 23 requests per second to that host before the first 503, well below what the pacer allows, and backed off as designed. Retries recovered 56 pages; 1,989 of 2,173 pages on that host were read. No other host waited behind it.
 - **Read-timeout retries.** 9 of 12 requests with a read timeout in run 1 were answered on a retry.
-- **Memory.** Run 1 peaked at 949 MiB and run 2 at 1,709 MiB for the process tree. The parent never exceeded 251 MiB, and handing a stage's results to it took 0.1 s.
+- **Memory.** Run 1 peaked at 949 MiB and run 2 at 1,709 MiB for the process tree. The parent never exceeded 251 MiB, and handing a stage's results to it took 0.1 s. A later [release check](../release-check/README.md) found what these runs could not show: idle connections were unlimited, which a scan of thousands of live hosts turned into 4.2 GB on Windows and lost pages on Linux. Fixed in `185fba8`.
 
 ## Site E before and after the fixes
 
