@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from credentialthreat.core.interrupt_handler import create_pool, init_worker
+from credentialthreat.core.interrupt_handler import GracefulKiller, WorkerDied, create_pool, init_worker
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +23,15 @@ def hold_job(directory):
     (directory / "started").touch()
     time.sleep(1.2)
     (directory / "finished").touch()
+
+
+def run_job(job):
+    """A chunk that kills its own worker, answers at once, or never answers."""
+    if job == "die":
+        os._exit(137)
+    if job == "wait":
+        time.sleep(120)
+    return os.getpid()
 
 
 HOLD_DIRECTORY = "CREDENTIALTHREAT_TEST_HOLD_DIRECTORY"
@@ -220,6 +229,36 @@ class ShutdownTests(unittest.TestCase):
             self.assertTrue((directory / "started").exists())
             self.assertFalse((directory / "finished").exists(), "CLI waited for the first result")
             files.write_csv_result_file.assert_not_called()
+
+    def scan_with_dying_worker(self, jobs, on_result=lambda result: None):
+        """What a stage over `jobs` raises, or None while it still waits after 30 seconds."""
+        raised = []
+
+        def stage():
+            try:
+                with create_pool(2) as pool:
+                    for result in GracefulKiller().pool_results(pool, run_job, jobs):
+                        on_result(result)
+            except BaseException as exc:
+                raised.append(exc)
+
+        thread = threading.Thread(target=stage, daemon=True)
+        thread.start()
+        thread.join(30)
+        return raised[0] if raised else None
+
+    def test_a_worker_killed_at_work_ends_the_stage(self):
+        # The pool replaces a killed worker but not its chunk, so the parent waited for the result forever.
+        with self.assertLogs(level="ERROR") as logs:
+            self.assertIsInstance(self.scan_with_dying_worker(["die", "done"]), WorkerDied)
+        self.assertIn("137", logs.output[0])
+
+    def test_a_worker_killed_while_idle_ends_the_stage(self):
+        # An idle worker holds the lock of the job queue. The pool's own teardown then waits for that lock forever.
+        kill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        with self.assertLogs(level="ERROR"):
+            raised = self.scan_with_dying_worker(["done", "wait"], lambda pid: (time.sleep(0.5), os.kill(pid, kill)))
+        self.assertIsInstance(raised, WorkerDied)
 
     def test_leaving_pool_early_does_not_run_queued_job(self):
         with TemporaryDirectory() as tmp:

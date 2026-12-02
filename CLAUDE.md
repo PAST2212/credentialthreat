@@ -41,6 +41,7 @@ The workers have to survive multiprocessing:
 - Worker functions must stay module-level and picklable. `configure_platform_settings` uses `spawn` with the Proactor loop on Windows and `fork` on POSIX.
 - Workers ignore SIGINT and let the parent handle it.
 - A worker must not let a `BaseException` escape: that kills the process without resolving its pool result. Convert it, as `process_chunks_for_networksearch` does.
+- The operating system can also kill a worker, for example for lack of memory. The pool replaces the process but not its chunk, so `pool_results` watches the processes and raises `WorkerDied`, which ends the stage with exit code 1. `WorkerPool` bounds the wait for the job queue's lock at teardown, because a worker killed while idle holds that lock forever.
 - The pool size is the physical core count minus one.
 
 ### Fetching and URL handling

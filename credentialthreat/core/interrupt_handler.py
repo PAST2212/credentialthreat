@@ -1,9 +1,13 @@
 import asyncio
 from collections import deque
 from contextlib import ExitStack, contextmanager
+import logging
 import multiprocessing as mp
 from multiprocessing.pool import Pool
 import signal
+
+
+logger = logging.getLogger(__name__)
 
 
 class AsyncCancellationManager:
@@ -63,6 +67,10 @@ class ScanInterrupted(SystemExit):
     """Unwind asyncio tasks even in stages that handle KeyboardInterrupt locally."""
 
 
+class WorkerDied(RuntimeError):
+    """A worker process ended before it returned its chunk."""
+
+
 class GracefulKiller:
     def __init__(self):
         self.pending_signal = None
@@ -97,6 +105,9 @@ class GracefulKiller:
             raise ScanInterrupted(self.pending_signal.name)
 
     def pool_results(self, pool, worker, chunks):
+        """The chunks' results in order. Raises WorkerDied when a worker process ends on its own: the pool replaces
+        the process but not the chunk it was working on, so waiting for that result would never end."""
+        processes = mp.active_children()
         pending = deque()
         for chunk in chunks:
             self.check_interrupt()
@@ -106,6 +117,12 @@ class GracefulKiller:
             while not result.ready():
                 self.check_interrupt()
                 result.wait(0.1)
+                died = [process.exitcode for process in processes if process.exitcode is not None]
+                if died:
+                    result.wait(1)  # the worker may have returned this result before it ended
+                    if not result.ready():
+                        logger.error("A worker process ended unexpectedly (exit code %s)", died[0])
+                        raise WorkerDied
             self.check_interrupt()
             yield result.get()
 
@@ -116,6 +133,19 @@ def init_worker():
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
+LOCK_TIMEOUT = 5.0  # seconds
+
+
+class WorkerPool(Pool):
+    @staticmethod
+    def _help_stuff_finish(inqueue, task_handler, size):
+        """As in Pool, which waits without a limit for the job queue's lock. A worker that was killed while it waited
+        for a job holds that lock forever; live workers release it within moments of the end of the pool."""
+        inqueue._rlock.acquire(timeout=LOCK_TIMEOUT)
+        while task_handler.is_alive() and inqueue._reader.poll():
+            inqueue._reader.recv()
+
+
 def create_pool(processes: int) -> Pool:
     """The pool context terminates unfinished jobs on exit."""
-    return mp.Pool(processes=processes, initializer=init_worker)
+    return WorkerPool(processes=processes, initializer=init_worker, context=mp.get_context())
