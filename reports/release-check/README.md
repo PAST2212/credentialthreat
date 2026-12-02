@@ -26,7 +26,7 @@ The [large real-site scans](../large-scans/README.md) had no list of the matches
 | Linux, 2,500 hosts in one worker: matches found | 1,619 | 2,500 |
 | One worker, 40 KB of unclosed tags | 15 s | 1 ms |
 
-Every well-formed case was complete after the fixes. The 1,400 matches that are still missing are the seven cases under "Not fixed" that lose 200 each.
+Every well-formed case was complete after the fixes. The 1,400 matches that were still missing are the six cases under "Not fixed" that lose 200 each, and the quoted JSON keys below.
 
 ## Defects found and fixed
 
@@ -44,8 +44,23 @@ Every well-formed case was complete after the fixes. The 1,400 matches that are 
 ## Not fixed
 
 - `<base href>`, a trailing blank in a `src`, and `//` inside a path each lose 200 of 200 matches.
-- Brotli-encoded scripts, UTF-16 scripts, quoted JSON keys and bodies that end before their `Content-Length` each lose 200 of 200.
+- Brotli-encoded scripts, UTF-16 scripts and bodies that end before their `Content-Length` each lose 200 of 200.
 - Pages that redirect to one target produce one row each: 200 rows where 10 would do.
+
+## Fixed afterwards
+
+| Measurement | Before (`3c61de1`) | After (`9993e83`) |
+| --- | ---: | ---: |
+| Planted matches found, of 16,610 | 15,210 | 15,410 |
+| Values under quoted JSON keys, of 200 | 0 | 200 |
+| Elapsed, full run | 942 s | 942 s |
+| Peak memory of the process tree | 693 MiB | 690 MiB |
+| Scan cancelled after 250 s: matches reported | 0 | 7,333 |
+| Worker killed after 250 s: matches reported | 0 | 7,335 |
+| Scan cancelled after 700 s: matches reported | 0 | 14,808 |
+
+- **Quoted keys (`4057089`).** The rule read only unquoted keys, so `{"api_key": "..."}` was never reported. [Benchmark and false alarms](../website-scan-review/README.md#offline-precision-and-recall)
+- **Scans that end early (`9993e83`).** A chunk returns its findings only when it ends, so a cancelled or failed scan lost all of them. "Before" is the old design, which writes no report. In one more run, cancelled after 200 s, the server had answered 3,600 pages of ordinary hosts that hold a planted value, and the report held all 3,600. No report of a stopped scan holds a row that the complete scan does not have. The scan stopped 0.2 s after the signal.
 
 ## Discarded run
 
