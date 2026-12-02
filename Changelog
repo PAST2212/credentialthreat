@@ -1,3 +1,32 @@
+v 2.1 (02.12.2026)
+- Python 3.12 or later is required; the packages also install on 3.13 to 3.15, but the tests ran only on 3.12
+- run "pip install -r requirements.txt" again: packages with known vulnerabilities were replaced by newer versions
+- domains.txt is no longer part of the repository: copy domains.example.txt to domains.txt
+- the CSV report has a new name and shows only site addresses and the kind of finding, never the values found
+- scans and redirects stay inside the configured domains and never contact private network addresses
+- site certificates are now checked; a site with an invalid certificate is skipped
+- new sources: AnubisDB for subdomains and AlienVault OTX for page URLs; ThreatCrowd was removed
+- new command: coverage
+- scans also follow JavaScript imports and read each page only once
+- findings in JSON files: keys in quotes are now matched, such as {"api_key": "..."}
+- fewer false positives and no repeated findings within one file
+- large scans are faster and lose fewer pages
+- one broken link or tag no longer discards a whole page
+- a site that never answers is given up after 10 failed requests in a row over at least 2 minutes
+- cookies are kept only within one redirect
+- the scan reports bot protection pages and skipped requests
+- if a worker process is killed, the scan ends with exit code 1 instead of waiting forever
+- a scan that is cancelled or fails still reports what it has found until then
+
+Known gaps in v 2.1 (findings are missed in these cases)
+- scripts located through <base href>
+- script addresses with a space at the end
+- resource addresses with // in the path
+- files sent with Brotli compression
+- UTF-16 files
+- JSON that is stored as text inside a script, with escaped quotes
+- pages that are cut off before their announced length
+
 v 2.01 (25.01.2025)
 - minor bug fixes
 
