@@ -5,8 +5,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tldextract
-from bs4 import BeautifulSoup
 
+from credentialthreat.core.fetch import Page
+from credentialthreat.core.markup import find_tags
 from credentialthreat.core.networksearch import ScanerNetworkResources
 from http_doubles import response, session_returning
 
@@ -26,7 +27,7 @@ class ImportTests(unittest.TestCase):
 
 
 def extracted(markup, attr):
-    tag = BeautifulSoup(markup, "html.parser").find()
+    tag, = find_tags(markup, ("script", "link", "object"))
     return [item.script_url for item in ScanerNetworkResources()._extract_url(tag, attr, PAGE, ["example.com"], PSL)]
 
 
@@ -156,7 +157,8 @@ class ResourceExtractionTests(unittest.TestCase):
                 '<link rel="canonical" href="/p/1-canonical"><link rel="next" href="/p/2">'
                 '<link rel="stylesheet" href="/css/site.css"><link rel="preload" as="script" href="/js/boot.js">'
                 '<link rel="modulepreload" href="/js/module.mjs"><link rel="manifest" href="/site.webmanifest">')
-        resources = ScanerNetworkResources().page_references(PAGE, BeautifulSoup(html, "html.parser"), ["example.com"])
+        scanner = ScanerNetworkResources()
+        resources = scanner.page_references(PAGE, scanner.parse(Page(PAGE, 200, html)), ["example.com"])
         self.assertCountEqual([item.script_url for item in resources], [
             "https://www.example.com/blog/feed/", "https://www.example.com/p/1.md",
             "https://www.example.com/p/1-canonical", "https://www.example.com/p/2",

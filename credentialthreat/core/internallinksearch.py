@@ -4,9 +4,6 @@ import asyncio
 from html import unescape
 import logging
 from typing import Union
-import warnings
-from bs4 import MarkupResemblesLocatorWarning
-from bs4 import XMLParsedAsHTMLWarning
 import aiohttp
 import tldextract
 from collections import Counter
@@ -17,9 +14,6 @@ from credentialthreat.core.website import PublicDestinationConnector, canonical_
 from aiolimiter import AsyncLimiter
 
 logger = logging.getLogger(__name__)
-
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
 
 class ScanerInternalLinks:
@@ -68,13 +62,12 @@ class ScanerInternalLinks:
                 results.add(page.url)
                 # In this order a failure in a later step keeps what the earlier ones found.
                 self.candidates.extend(self.page_scanner.page_candidates(page))
-                soup = self.page_scanner.parse(page)
-                for anchor in soup.find_all('a'):
-                    href = anchor.get("href")
-                    if href:
+                tags = self.page_scanner.parse(page)
+                for tag in tags:
+                    if tag.name == "a" and (href := tag.attrs.get("href")):
                         if processed_link := self._process_link(href, page.url):
                             results.add(processed_link)
-                self.resources.extend(self.page_scanner.page_references(page.url, soup, self.scope))
+                self.resources.extend(self.page_scanner.page_references(page.url, tags, self.scope))
         except Exception as e:
             logger.error("Internal link processing failed (%s)", type(e).__name__)
 

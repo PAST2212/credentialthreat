@@ -4,35 +4,29 @@ import re
 import asyncio
 from dataclasses import dataclass
 import logging
-import warnings
 from typing import Union
 import tldextract
 import json
 from collections import Counter
 import aiohttp
 from aiolimiter import AsyncLimiter
-from bs4 import BeautifulSoup
-from bs4 import MarkupResemblesLocatorWarning
-from bs4 import XMLParsedAsHTMLWarning
 from credentialthreat.core.credentialsearch import ScanerCredentials, script_imports
 from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
+from credentialthreat.core.markup import Tag, find_tags
 from credentialthreat.core.website import (PublicDestinationConnector, canonical_url, module_imports, report_origin,
                                            resolve_reference, url_in_scope)
 
 
 logger = logging.getLogger(__name__)
 
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
-
-def is_translation(link) -> bool:
+def is_translation(link: Tag) -> bool:
     """A <link rel="alternate" hreflang> names the page in another language, with the same scripts and values.
 
     One help page listed 108 translations of itself; following them made translations 88% of a scan's resources.
     """
-    return bool(link.get("hreflang")) and "alternate" in (rel.lower() for rel in link.get("rel") or ())
+    return bool(link.attrs.get("hreflang")) and "alternate" in link.attrs.get("rel", "").lower().split()
 
 
 @dataclass
@@ -56,8 +50,8 @@ class ScanerNetworkResources:
         self.outcomes: Counter = Counter()
 
     @staticmethod
-    def parse(page: Page) -> BeautifulSoup:
-        """The page's markup for link and resource extraction."""
+    def parse(page: Page) -> list[Tag]:
+        """The page's tags that can reference a page or a resource."""
         markup = page.text
         # WordPress JSON API responses embed HTML with escaped URLs; re-serializing unescapes them.
         if 'application/json' in page.content_type:
@@ -65,7 +59,7 @@ class ScanerNetworkResources:
                 markup = f"<html><body>{json.dumps(json.loads(markup))}</body></html>"
             except json.JSONDecodeError:
                 pass
-        return BeautifulSoup(markup, 'html.parser')
+        return find_tags(markup, ("a", "script", "link", "iframe", "frame", "embed", "object"))
 
     async def _get_request(self, url: str, header, session: aiohttp.ClientSession) -> Union[None, Page]:
         """The page as read (final URL, status, text, content type), or None when it could not be read."""
@@ -87,15 +81,12 @@ class ScanerNetworkResources:
             # Fix double slashes inside the path; keep the scheme separator and protocol-relative '//host'
             url = re.sub(r'(?<=[^:/])/{2,}', '/', url)
 
-            # Remove any query params that look like JSON or escaped content
-            url = re.sub(r'\?.*=\\.*', '', url)
-
             return url.strip('"\'')
         except Exception as e:
             logger.error("URL normalization failed (%s)", type(e).__name__)
             return url
 
-    def _extract_url(self, element: BeautifulSoup, attr: str, base_url: str, domains_input: list[str], tld_extract: tldextract.tldextract.TLDExtract) -> list[ScrapNetworkUrls]:
+    def _extract_url(self, element: Tag, attr: str, base_url: str, domains_input: list[str], tld_extract: tldextract.tldextract.TLDExtract) -> list[ScrapNetworkUrls]:
         results = []
         if url := element.attrs.get(attr):
             if full_url := resolve_reference(base_url, self._clean_url(url), domains_input):
@@ -108,21 +99,16 @@ class ScanerNetworkResources:
             return [(report_origin(page.url), report_origin(page.url), findings)]
         return []
 
-    def page_references(self, url: str, soup: BeautifulSoup, domains_input) -> list[ScrapNetworkUrls]:
+    def page_references(self, url: str, tags: list[Tag], domains_input) -> list[ScrapNetworkUrls]:
         """Resources a fetched page references."""
         results = []
-        for script in soup.find_all("script"):
-            results.extend(self._extract_url(script, 'src', url, domains_input, None))
-            results.extend(self._extract_url(script, 'data-src', url, domains_input, None))
-
-        for resource in soup.find_all(['link', 'iframe', 'frame', 'embed', 'object']):
-            if resource.name == "link" and is_translation(resource):
+        for tag in tags:
+            if tag.name == "a" or (tag.name == "link" and is_translation(tag)):
                 continue
-            for attr in ['href', 'src', 'data', 'data-src']:
-                results.extend(self._extract_url(resource, attr, url, domains_input, None))
+            for attr in ('src', 'data-src') if tag.name == "script" else ('href', 'src', 'data', 'data-src'):
+                results.extend(self._extract_url(tag, attr, url, domains_input, None))
 
-        for script in soup.find_all("script", src=None):  # inline scripts
-            if script_text := script.string:
+            if tag.name == "script" and "src" not in tag.attrs and (script_text := tag.text):  # inline script
                 # ES module imports, then the script loaders whose argument is a plain URL
                 references = module_imports(script_text)
                 for pattern in (r'require\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)',
