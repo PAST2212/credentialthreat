@@ -8,6 +8,7 @@ v 2.1 (02.12.2026)
 - new sources: AnubisDB for subdomains and AlienVault OTX for page URLs; ThreatCrowd was removed
 - new command: coverage
 - scans also follow JavaScript imports and read each page only once
+- findings in JSON files: keys in quotes are now matched, such as {"api_key": "..."}
 - fewer false positives and no repeated findings within one file
 - large scans are faster and lose fewer pages
 - one broken link or tag no longer discards a whole page
@@ -22,7 +23,7 @@ Known gaps in v 2.1 (findings are missed in these cases)
 - resource addresses with // in the path
 - files sent with Brotli compression
 - UTF-16 files
-- quoted JSON keys, such as {"api_key": "..."}
+- JSON that is stored as text inside a script, with escaped quotes
 - pages that are cut off before their announced length
 
 v 2.01 (25.01.2025)

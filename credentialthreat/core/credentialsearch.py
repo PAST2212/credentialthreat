@@ -35,6 +35,21 @@ def fold_case(text: str) -> str:
     return text.lower()
 
 
+KEY_LENGTH = 100  # characters before the field name in which a quoted key must start
+
+
+def is_key(match: re.Match, text: str) -> bool:
+    """Whether a quoted field name that the assignment rule matched is a key, as in {"api_key": "..."}.
+
+    It is not when the opening quote is missing, or in a choice such as valid ? "certificate" : "thumbprint".
+    """
+    quote = match["key_quote"]
+    if quote is None:
+        return True
+    start = text.rfind(quote, max(0, match.start() - KEY_LENGTH), match.start())
+    return start >= 0 and not text[max(0, start - KEY_LENGTH):start].rstrip().endswith("?")
+
+
 def script_imports(page: Page, scope) -> list[str]:
     """The in-scope modules a script that loaded (JavaScript, 2xx) imports, in order of appearance."""
     content_type = page.content_type
@@ -104,7 +119,8 @@ class ScanerCredentials:
         assignment = (
             # Rest of the key name and separators. No comma: it would run into the next property's value.
             r")[a-z0-9_ .\-]{0,25}" +
-            r"(?:=|>|:=|\|\|:|<=|=>|:|->|\+=|\-=|\*=|\/=|%=|\^=|&=|\|=|==|\+=|<<=|>>=|=>|\?=|\?\?=)" +  # Operators
+            # The end of a quoted key (JSON, JavaScript objects; is_key looks for its start) or an operator
+            r"(?:(?P<key_quote>['\"])\s*:|=|>|:=|\|\|:|<=|=>|:|->|\+=|\-=|\*=|\/=|%=|\^=|&=|\|=|==|\+=|<<=|>>=|=>|\?=|\?\?=)" +
             r"\s*" +  # Optional whitespace
             r"(?P<quote>['\"])" +
             # Fetch API option credentials: "same-origin" and CORS mode "use-credentials", not secrets
@@ -149,6 +165,8 @@ class ScanerCredentials:
     def _findings(self, data: str) -> list[tuple[str, str]]:
         labels_by_span: dict[tuple[int, int], list[str]] = {}
         for match in self._assignment.finditer(fold_case(data)):
+            if not is_key(match, data):
+                continue
             labels_by_span[match.span("value")] = [data[slice(*match.span("label"))].lower()]
         for pattern_name, pattern in self.additional_patterns.items():
             for match in re.finditer(pattern, data):

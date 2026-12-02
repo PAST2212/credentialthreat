@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import aiohttp
 
-from credentialthreat.core.credentialsearch import ScanerCredentials
+from credentialthreat.core.credentialsearch import ScanerCredentials, is_key
 from credentialthreat.core.fetch import HostPacer
 from credentialthreat.core.internallinksearch import ScanerInternalLinks
 from credentialthreat.core.networksearch import ScanerNetworkResources
@@ -51,7 +51,8 @@ def case_insensitive_findings(scanner, data):
     """The matcher's previous implementation: the assignment rule run with IGNORECASE on the raw text."""
     labels_by_span = {}
     for match in re.finditer(scanner.credential_pattern, data, flags=re.IGNORECASE | re.MULTILINE):
-        labels_by_span[match.span("value")] = [match["label"].lower()]
+        if is_key(match, data):
+            labels_by_span[match.span("value")] = [match["label"].lower()]
     for pattern_name, pattern in scanner.additional_patterns.items():
         for match in re.finditer(pattern, data):
             labels = labels_by_span.setdefault(match.span(), [])
@@ -167,6 +168,43 @@ class MatcherTests(unittest.TestCase):
                               ('client_secret.value = "FIXTUREONLYVALUE"', "client_secret")):
             with self.subTest(sample=sample):
                 self.assertEqual(scanner._findings(sample), [(label, "[REDACTED]")])
+
+    def test_a_quoted_key_is_matched_like_an_unquoted_one(self):
+        # A settings file in JSON quotes its keys: {"api_key": "..."}. 200 of 200 planted values were missed.
+        scanner = ScanerCredentials()
+        for text, label in (
+                ('{"api_key":"FIXTUREONLYVALUE"}', "api_key"),
+                ('{"api_key" : "FIXTUREONLYVALUE"}', "api_key"),
+                ('{\n  "database": {\n    "db_password":\n      "FIXTUREONLYVALUE"\n  }\n}', "db_password"),
+                ('{"id":1,"apiKey":"FIXTUREONLYVALUE"}', "apikey"),
+                ('{"prod_api_key_v2":"FIXTUREONLYVALUE"}', "api_key"),
+                ("var config = {'client_secret': 'FIXTUREONLYVALUE'};", "client_secret"),
+                ('[{"auth_token":"FIXTUREONLYVALUE"}]', "auth_token"),
+                ('{"x":y?"a":"b","api_key":"FIXTUREONLYVALUE"}', "api_key")):
+            with self.subTest(text=text):
+                self.assertEqual(scanner._findings(text), [(label, "[REDACTED]")])
+
+    def test_quoted_text_that_is_no_key_is_not_a_candidate(self):
+        # cond ? "certificate" : "thumbprint" was the only kind of new match in 19,045 public program files.
+        scanner = ScanerCredentials()
+        for text in ('e?"certificate":"thumbprint"', 'e ? "certificate" : "thumbprint"', "e?'access_token':'refresh_token'",
+                     'e?\n  "my_access_token":"refresh_token"', '["api_key","FIXTUREONLYVALUE"]',
+                     '{"name":"api_key","value":"FIXTUREONLYVALUE"}', '{"api_key":12345678901}', '{"api_key":"short"}',
+                     '{"api_key":null,"x":"FIXTUREONLYVALUE"}', '{"credentials":"same-origin"}',
+                     'the api_key": "FIXTUREONLYVALUE"', '{"api_key\':"FIXTUREONLYVALUE"}'):
+            with self.subTest(text=text):
+                self.assertEqual(scanner._findings(text), [])
+
+    def test_quoted_keys_without_a_value_are_read_in_linear_time(self):
+        scanner = ScanerCredentials()
+        for unit in ('"api_key"', '"api_key" ', '"api_key":', '"api_key":"', '"' + "a" * 60 + 'api_key"', 'api_key" ',
+                     '"api_key":"FIXTUREONLYVALUE"', 'api_key":"FIXTUREONLYVALUE" ', '?"api_key":"FIXTUREONLYVALUE"'):
+            for tail in ("", " " * 200_000, "\n" * 200_000):
+                with self.subTest(unit=unit[:20], tail=len(tail)):
+                    text = unit * (200_000 // len(unit)) + tail
+                    started = time.perf_counter()
+                    scanner._findings(text)
+                    self.assertLess(time.perf_counter() - started, 2.0)
 
     def test_a_value_repeated_in_one_text_is_reported_once(self):
         # A production page carried one signed link parameter in 151 links. The report redacts values, so the

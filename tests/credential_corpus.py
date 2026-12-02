@@ -52,6 +52,8 @@ PAGES = (
     page("quoted-config", "<script>client_secret = '", Target("FIXTURETWO", A), "';</script>"),
     page("line-break", '<script>auth_token =\n "', Target(VALUE, A), '";</script>'),
     page("json-config", '<script type="application/json">{"api_key":"', Target(VALUE, A), '"}</script>'),
+    page("choice-expression", '<script>name = valid ? "certificate" : "thumbprint";</script>'),
+    page("json-translation", '<script type="application/json">{"auth_token_label":"Authentication"}</script>'),
     page("alias-private", '<script>private_key = "', Target(VALUE, A), '";</script>'),
     page("assignment-guide", '<script>api_key = "', Target(VALUE, A, example=True), '";</script>'),
     page("public-key-help", '<pre>public_key = "', Target("PUBLICFIXTURE", A, example=True), '"</pre>'),

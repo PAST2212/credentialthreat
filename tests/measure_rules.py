@@ -12,6 +12,7 @@ from credential_corpus import PAGES, RULES
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from credentialthreat.core.credentialsearch import is_key
 Scanner = runpy.run_path(str(ROOT / "credentialthreat.py"))["ScanerCredentials"]
 
 
@@ -19,7 +20,8 @@ def observations(scanner, page):
     # Measure the production expressions before the worker redacts positions and
     # combines rule labels. An integration test checks parity with worker output.
     for match in re.finditer(scanner.credential_pattern, page.html, re.IGNORECASE | re.MULTILINE):
-        yield "assignment", match.span("value"), match["label"].lower()
+        if is_key(match, page.html):
+            yield "assignment", match.span("value"), match["label"].lower()
     for rule, pattern in scanner.additional_patterns.items():
         for match in re.finditer(pattern, page.html):
             yield rule, match.span(), rule

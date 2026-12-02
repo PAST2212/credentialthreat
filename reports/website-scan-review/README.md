@@ -34,6 +34,18 @@ Later pages hold no target. Each reproduces a false positive from a production s
 
 With these pages the corpus file has SHA-256 `29169faef32466a4f5660e40dd075b2ce31c0408260d8b591b7b81a55b475dc5` with LF line endings (40 responses), and every score above is unchanged.
 
+**Quoted keys.** The assignment rule now also matches a quoted key, as in JSON. The two missed assignments above are found, so assignment recall is 100%. Two pages were added:
+
+- `json-translation`: a translation file that holds the word "Authentication" under the key `auth_token_label`. The rule matches it. This is a new false alarm that quoted keys bring.
+- `choice-expression`: `valid ? "certificate" : "thumbprint"` is a choice, not a key. The rule skips it. In 19,045 public JavaScript, JSON and HTML files (518 MB of programs and browser extensions), quoted keys would have added five matches, all of this form.
+
+| Assignment rule | TP / FP / FN before | After | Precision | Recall |
+| --- | --- | --- | --- | --- |
+| Owner review | 8 / 3 / 2 | 10 / 4 / 0 | 72.7% to 71.4% | 80.0% to 100% |
+| Format recognition | 11 / 0 / 2 | 13 / 1 / 0 | 100% to 92.9% | 84.6% to 100% |
+
+The final rule added none of them. The "before" scores are those of the earlier rule on the earlier 40 pages. The other rules are unchanged. The corpus file now has SHA-256 `4e28b8239f051382d3f07af0210437527c020cc3c5f0ddaeb8c6a8e636c26ca9` with LF line endings (42 responses).
+
 ## Verified defects and changes
 
 | Reproduced with synthetic inputs | Current behavior |
