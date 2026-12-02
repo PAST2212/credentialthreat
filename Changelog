@@ -15,7 +15,8 @@ v 2.1 (02.12.2026)
 - a site that never answers is given up after 10 failed requests in a row over at least 2 minutes
 - cookies are kept only within one redirect
 - the scan reports bot protection pages and skipped requests
-- if a worker process is killed, the scan ends with exit code 1 and no report instead of waiting forever
+- if a worker process is killed, the scan ends with exit code 1 instead of waiting forever
+- a scan that is cancelled or fails still reports what it has found until then
 
 Known gaps in v 2.1 (findings are missed in these cases)
 - scripts located through <base href>

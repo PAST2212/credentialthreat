@@ -8,6 +8,7 @@ from collections import Counter
 from urllib.parse import urlsplit
 import aiohttp
 from aiolimiter import AsyncLimiter
+from credentialthreat.core import findings
 from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
 from credentialthreat.core.website import PublicDestinationConnector, module_imports, report_origin, resolve_reference
@@ -186,8 +187,10 @@ class ScanerCredentials:
         if page is None or not page.text:
             return None
         self._collect_imports(origin_url, page)
-        if findings := self._findings(page.text):
-            return report_origin(origin_url), report_origin(page.url), findings
+        if matches := self._findings(page.text):
+            candidate = (report_origin(origin_url), report_origin(page.url), matches)
+            findings.save(candidate)
+            return candidate
         return None
 
     async def process_credentials(self, network_files: list[tuple[str, str]]):

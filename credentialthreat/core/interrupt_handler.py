@@ -5,6 +5,7 @@ import logging
 import multiprocessing as mp
 from multiprocessing.pool import Pool
 import signal
+from credentialthreat.core import findings
 
 
 logger = logging.getLogger(__name__)
@@ -127,8 +128,9 @@ class GracefulKiller:
             yield result.get()
 
 
-def init_worker():
+def init_worker(findings_folder=None):
     """Route interrupts through the parent and let the pool terminate workers."""
+    findings.share(findings_folder)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
@@ -148,4 +150,4 @@ class WorkerPool(Pool):
 
 def create_pool(processes: int) -> Pool:
     """The pool context terminates unfinished jobs on exit."""
-    return WorkerPool(processes=processes, initializer=init_worker, context=mp.get_context())
+    return WorkerPool(processes=processes, initializer=init_worker, initargs=(findings.folder(),), context=mp.get_context())

@@ -10,6 +10,7 @@ import json
 from collections import Counter
 import aiohttp
 from aiolimiter import AsyncLimiter
+from credentialthreat.core import findings
 from credentialthreat.core.credentialsearch import ScanerCredentials, script_imports
 from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
@@ -95,8 +96,10 @@ class ScanerNetworkResources:
 
     def page_candidates(self, page: Page) -> list[tuple]:
         """The redacted candidates in a fetched page's text."""
-        if findings := self.matcher._findings(page.text):
-            return [(report_origin(page.url), report_origin(page.url), findings)]
+        if matches := self.matcher._findings(page.text):
+            candidate = (report_origin(page.url), report_origin(page.url), matches)
+            findings.save(candidate)
+            return [candidate]
         return []
 
     def page_references(self, url: str, tags: list[Tag], domains_input) -> list[ScrapNetworkUrls]:

@@ -121,7 +121,9 @@ AnubisDB stores subdomains that recon tools submit to it. The scanner only reads
 
 AlienVault OTX lists URLs it has seen under a domain. Link discovery finds only pages that a start page links to, so these URLs go straight to the page stage, where `--limit` applies. On a large retailer, 146 of 200 OTX URLs that the crawl had never requested were readable pages. OTX answers this list without an API key but publishes no limit for it, and deep pages are slow, so the scanner reads at most four pages of 500 URLs per domain, one second apart. If a later page fails, the URLs already read are kept and the summary reports the answer as partial, for example `partial=1 (2000 of 40565 records)`.
 
-If the operating system ends a worker process, for example because memory runs out, the scan stops with exit code 1 instead of waiting for that worker forever. No candidates are written in that case.
+If the operating system ends a worker process, for example because memory runs out, the scan stops with exit code 1 instead of waiting for that worker forever.
+
+A scan that ends early still reports what it has found. This covers a cancelled scan (Ctrl+C or SIGTERM), a stage that fails and a killed worker. The log then says `The scan ended early`, and the exit code is 1. The report does not cover the part that was not scanned. If the main process itself is killed, or its window is closed, nothing is reported.
 
 When no eligible pages or resources remain, the CLI writes the report immediately and skips the remaining worker pools. In a Linux benchmark with two workers, this saved 5.50 MiB of proportional memory in the empty final stage. [Benchmark setup and timing](reports/empty-stage/README.md)
 

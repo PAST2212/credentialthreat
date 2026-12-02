@@ -14,7 +14,7 @@ from credentialthreat.core.discovery import combined_values, log_query_summary
 from credentialthreat.core.internallinksearch import ScanerInternalLinks
 from credentialthreat.core.networksearch import ScanerNetworkResources
 from credentialthreat.core.credentialsearch import ScanerCredentials
-from credentialthreat.core import utils
+from credentialthreat.core import findings, utils
 from credentialthreat.core.utils import UrlPrioritizer
 from credentialthreat.core.interrupt_handler import GracefulKiller, ScanInterrupted, create_pool
 from credentialthreat.core.website import SUFFIXES, canonical_url, dns_name, host_in_scope, is_binary_url, url_in_scope
@@ -139,11 +139,203 @@ def _write_scan_report(leaks, status, partial_discovery=False):
     return status
 
 
-def _run_scan(killer):
-    status = 0
+class StageFailed(Exception):
+    """A stage ended early; its cause is logged already."""
 
+
+def _write_early_report(leaks) -> int:
+    """The findings of a scan that ended early: those the chunks returned and those the workers saved meanwhile."""
+    def identity(leak):
+        origin, resource, matches = leak
+        return origin, resource, tuple(matches)
+
+    unreturned = Counter(map(identity, findings.saved())) - Counter(map(identity, leaks))
+    leaks = leaks + [(origin, resource, list(matches)) for origin, resource, matches in unreturned.elements()]
+    if leaks:
+        _write_scan_report(leaks, 0)
+        logging.warning("The scan ended early: the report holds only what was found until then")
+    return 1
+
+
+def _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks):
+    """Discovery and the website stages, which add their findings to `leaks`.
+
+    Returns the exit code and whether discovery was partial. Raises StageFailed or ScanInterrupted to end early.
+    """
+    status = 0
     FG, FY, S = Fore.GREEN, Fore.YELLOW, Style.RESET_ALL
 
+    try:
+        logging.info(DISCOVERY_LIMITS)
+        report = scan_subdomain_report(domains=domains)
+        if log_query_summary(report):
+            status = 1
+        partial_discovery = any(result.partial for result in report)
+        subdomains = [host for host in combined_values(r for r in report if r.kind == "hosts")
+                      if host_in_scope(host, domains)]
+        logging.info("Discovered subdomains in scope: %d", len(subdomains))
+        # URL sources name pages that no start page may link to; the page stage scans them like linked pages.
+        source_pages = sorted({url for url in map(canonical_url, combined_values(r for r in report if r.kind == "urls"))
+                               if url and url_in_scope(url, domains) and not is_binary_url(url)})
+        logging.info("Page URLs from URL sources: %d", len(source_pages))
+        logging.info(FG + 'End Subdomain Scan' + S)
+
+    except Exception as e:
+        logging.error("Error during subdomain scanning (%s)", type(e).__name__)
+        raise StageFailed
+
+    fqdn = list(dict.fromkeys(host for host in map(dns_name, subdomains + domains) if host))
+    process_chunks = [(chunk, SUFFIXES, domains, host_connections) for chunk in utils.plan_chunks(fqdn, num_processes)]
+    total_chunks = len(process_chunks)
+
+    worker = partial(process_chunks_for_internallinks)
+
+    internal_links: set[str] = set()
+    start_resources = []  # resources the start pages reference
+    link_pages: set[str] = set()  # start pages the link stage requested; the page stage skips them
+    link_outcomes: Counter = Counter()
+    completed_chunks = 0
+
+    logging.info(FY + f"\nStarting Internal URL Scan: "
+                      f"\n├── Total Full Qualified Domain Name: {len(fqdn):,}"
+                      f"\n├── Total Chunks: {total_chunks}"
+                      f"\n└── CPU Cores: {num_processes}\n" + S)
+    try:
+        with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
+            for chunk_result in killer.pool_results(pool, worker, process_chunks):
+                internal_urls, resources, pages, page_leaks, outcomes = chunk_result
+                internal_links.update(internal_urls)
+                start_resources.extend(resources)
+                link_pages.update(pages)
+                leaks.extend(page_leaks)
+                link_outcomes.update(outcomes)
+                completed_chunks += 1
+                logging.info(FG + f"Chunk {completed_chunks}/{total_chunks} completed: {len(internal_urls)} Internal URLs found\n" + S)
+
+    except KeyboardInterrupt:
+        logging.info("\nInternal URL scan cancelled by user")
+        raise StageFailed
+    except Exception as e:
+        logging.error("Error during internal URL scanning (%s)", type(e).__name__)
+        raise StageFailed
+    _log_outcomes("Internal URL scan", link_outcomes)
+    internal_links.update(source_pages)
+
+    # Sorted, so that a URL limit keeps the same pages on every run. The link stage already scanned the start pages.
+    host_names_normalized = sorted({url for url in map(canonical_url, internal_links)
+                                    if url and url not in link_pages and url_in_scope(url, domains)
+                                    and not is_binary_url(url)})
+    logging.info(f'{len(host_names_normalized)} Internal URLs were found for {len(fqdn)} Fully Qualified Domain Names')
+    host_names_scaled = UrlPrioritizer().prioritize_urls(urls=host_names_normalized, limit=url_limit, scope=domains)
+    logging.info(FG + "End Internal URL Scan\n" + S)
+    if not host_names_scaled and not start_resources:
+        return status, partial_discovery
+
+    network_files_whitelist = list(start_resources)
+    scanned_pages: set = set(link_pages)
+
+    start1 = time.perf_counter()
+    if host_names_scaled:
+        process_chunks = [(chunk, domains, SUFFIXES, host_connections)
+                          for chunk in utils.plan_chunks(host_names_scaled, num_processes)]
+        total_chunks = len(process_chunks)
+
+        worker = partial(process_chunks_for_networksearch)
+
+        page_outcomes: Counter = Counter()
+        completed_chunks = 0
+
+        logging.info(FY + f"\nStarting Network Resource Scan:"
+                          f"\n├── Total URLs: {len(host_names_scaled):,}"
+                          f"\n├── Total Chunks: {total_chunks}"
+                          f"\n└── CPU Cores: {num_processes}\n" + S)
+        try:
+            with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
+                for chunk_result in killer.pool_results(pool, worker, process_chunks):
+                    network_f_whitelist, pages, page_leaks, outcomes = chunk_result
+                    network_files_whitelist.extend(network_f_whitelist)
+                    scanned_pages.update(pages)
+                    leaks.extend(page_leaks)
+                    page_outcomes.update(outcomes)
+                    completed_chunks += 1
+                    logging.info(FG + f"Chunk {completed_chunks}/{total_chunks} completed: {len(network_f_whitelist)} Network URLs found, "
+                                      f"{len(page_leaks)} pages with candidates\n" + S)
+
+        except KeyboardInterrupt:
+            logging.info("\nNetwork scan cancelled by user")
+            raise StageFailed
+        except Exception as e:
+            logging.error("Error during network scanning (%s)", type(e).__name__)
+            raise StageFailed
+        _log_outcomes("Network resource scan", page_outcomes)
+
+    # The page workers already matched every page they requested, so the credential stage, and the
+    # --limit applied to it, covers only the other resources.
+    network_files_normalized = utils.deduplicate_script_urls(whitelist=network_files_whitelist, blacklist=scanned_pages)
+    network_files_normalized = [(base, resource) for base, resource in network_files_normalized
+                                if url_in_scope(base, domains) and url_in_scope(resource, domains)]
+    logging.info(f'\n{len(network_files_normalized)} Normalized Network URLs were found')
+
+    network_files_scaled = UrlPrioritizer().prioritize_urls(urls=network_files_normalized, limit=url_limit, scope=domains)
+    end1 = time.perf_counter()
+    logging.info(FG + f'End Network Resource Scan: {end1-start1:.2f} Seconds needed' + S)
+
+    if not network_files_scaled:
+        return status, partial_discovery
+
+    worker = partial(process_chunks_for_credentialsearch)
+
+    resource_outcomes: Counter = Counter()
+    # Modules that scripts import are fetched in further rounds on the same pool. They count against
+    # --limit like every other resource, and no URL is requested twice.
+    requested = set(scanned_pages) | {resource for _, resource in network_files_scaled}
+    budget = url_limit - len(network_files_scaled)
+    pending = network_files_scaled
+    rounds = 0
+
+    start2 = time.perf_counter()
+    logging.info(FY + f"\nStarting Credential Scan:"
+                      f"\n├── Total URLs: {len(network_files_scaled):,}"
+                      f"\n├── Total Chunks: {min(len(network_files_scaled), max(1, num_processes))}"
+                      f"\n└── CPU Cores: {num_processes}\n" + S)
+    try:
+        with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
+            while pending:
+                rounds += 1
+                process_chunks = [(chunk, domains, host_connections) for chunk in utils.plan_chunks(pending, num_processes)]
+                imported = []
+                for completed_chunks, chunk_result in enumerate(killer.pool_results(pool, worker, process_chunks), 1):
+                    found_leaks, outcomes, imports = chunk_result
+                    leaks.extend(found_leaks)
+                    resource_outcomes.update(outcomes)
+                    imported.extend(imports)
+                    logging.info(FG + f"Chunk {completed_chunks}/{len(process_chunks)} completed: {len(found_leaks)} resources with candidates\n" + S)
+                pending, over_limit = _next_imports(imported, requested, domains, budget)
+                if pending and rounds > IMPORT_ROUNDS:
+                    logging.warning("%d imported modules not followed: imports nested deeper than %d rounds",
+                                    len(pending), IMPORT_ROUNDS)
+                    break
+                if over_limit:
+                    logging.warning("%d imported modules skipped by the URL limit", over_limit)
+                budget -= len(pending)
+                requested.update(resource for _, resource in pending)
+                if pending:
+                    logging.info(FY + f"\nFollowing imported modules, round {rounds + 1}: {len(pending):,} URLs\n" + S)
+
+    except KeyboardInterrupt:
+        logging.info("\nCredential scan cancelled by user")
+        raise StageFailed
+    except Exception as e:
+        logging.error("Error during credential scanning (%s)", type(e).__name__)
+        raise StageFailed
+    _log_outcomes("Credential scan", resource_outcomes)
+
+    end2 = time.perf_counter()
+    logging.info(FG + f"End Credential Leak Candidates Scan: {end2 - start2:.2f} Seconds needed\n" + S)
+    return status, partial_discovery
+
+
+def _run_scan(killer):
     try:
         args = parse_arguments()
         if args.command == "coverage":
@@ -155,7 +347,7 @@ def _run_scan(killer):
 
         # Get the limit from arguments
         url_limit = args.limit
-        print('\nURL Limit: ', FG + str(url_limit) + S)
+        print('\nURL Limit: ', Fore.GREEN + str(url_limit) + Style.RESET_ALL)
         # Windows can defer SIGTERM for the duration of a blocking sleep.
         for _ in range(40):
             time.sleep(0.1)
@@ -173,175 +365,20 @@ def _run_scan(killer):
         logging.info("Configured domains: %d", len(domains))
 
         ManageFiles.create_csv_result_file()
-        try:
-            logging.info(DISCOVERY_LIMITS)
-            report = scan_subdomain_report(domains=domains)
-            if log_query_summary(report):
-                status = 1
-            partial_discovery = any(result.partial for result in report)
-            subdomains = [host for host in combined_values(r for r in report if r.kind == "hosts")
-                          if host_in_scope(host, domains)]
-            logging.info("Discovered subdomains in scope: %d", len(subdomains))
-            # URL sources name pages that no start page may link to; the page stage scans them like linked pages.
-            source_pages = sorted({url for url in map(canonical_url, combined_values(r for r in report if r.kind == "urls"))
-                                   if url and url_in_scope(url, domains) and not is_binary_url(url)})
-            logging.info("Page URLs from URL sources: %d", len(source_pages))
-            logging.info(FG + 'End Subdomain Scan' + S)
-
-        except Exception as e:
-            logging.error("Error during subdomain scanning (%s)", type(e).__name__)
-            return 1
-
-        fqdn = list(dict.fromkeys(host for host in map(dns_name, subdomains + domains) if host))
-        process_chunks = [(chunk, SUFFIXES, domains, host_connections) for chunk in utils.plan_chunks(fqdn, num_processes)]
-        total_chunks = len(process_chunks)
-
-        worker = partial(process_chunks_for_internallinks)
-
-        internal_links: set[str] = set()
-        start_resources = []  # resources the start pages reference
-        link_pages: set[str] = set()  # start pages the link stage requested; the page stage skips them
-        leaks = []  # candidates in the page texts, matched by the link and page workers
-        link_outcomes: Counter = Counter()
-        completed_chunks = 0
-
-        logging.info(FY + f"\nStarting Internal URL Scan: "
-                          f"\n├── Total Full Qualified Domain Name: {len(fqdn):,}"
-                          f"\n├── Total Chunks: {total_chunks}"
-                          f"\n└── CPU Cores: {num_processes}\n" + S)
-        try:
-            with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
-                for chunk_result in killer.pool_results(pool, worker, process_chunks):
-                    internal_urls, resources, pages, page_leaks, outcomes = chunk_result
-                    internal_links.update(internal_urls)
-                    start_resources.extend(resources)
-                    link_pages.update(pages)
-                    leaks.extend(page_leaks)
-                    link_outcomes.update(outcomes)
-                    completed_chunks += 1
-                    logging.info(FG + f"Chunk {completed_chunks}/{total_chunks} completed: {len(internal_urls)} Internal URLs found\n" + S)
-
-        except KeyboardInterrupt:
-            logging.info("\nInternal URL scan cancelled by user")
-            return 1
-        except Exception as e:
-            logging.error("Error during internal URL scanning (%s)", type(e).__name__)
-            return 1
-        _log_outcomes("Internal URL scan", link_outcomes)
-        internal_links.update(source_pages)
-
-        # Sorted, so that a URL limit keeps the same pages on every run. The link stage already scanned the start pages.
-        host_names_normalized = sorted({url for url in map(canonical_url, internal_links)
-                                        if url and url not in link_pages and url_in_scope(url, domains)
-                                        and not is_binary_url(url)})
-        logging.info(f'{len(host_names_normalized)} Internal URLs were found for {len(fqdn)} Fully Qualified Domain Names')
-        host_names_scaled = UrlPrioritizer().prioritize_urls(urls=host_names_normalized, limit=url_limit, scope=domains)
-        logging.info(FG + "End Internal URL Scan\n" + S)
-        if not host_names_scaled and not start_resources:
-            return _write_scan_report(leaks, status, partial_discovery)
-
-        network_files_whitelist = list(start_resources)
-        scanned_pages: set = set(link_pages)
-
-        start1 = time.perf_counter()
-        if host_names_scaled:
-            process_chunks = [(chunk, domains, SUFFIXES, host_connections)
-                              for chunk in utils.plan_chunks(host_names_scaled, num_processes)]
-            total_chunks = len(process_chunks)
-
-            worker = partial(process_chunks_for_networksearch)
-
-            page_outcomes: Counter = Counter()
-            completed_chunks = 0
-
-            logging.info(FY + f"\nStarting Network Resource Scan:"
-                              f"\n├── Total URLs: {len(host_names_scaled):,}"
-                              f"\n├── Total Chunks: {total_chunks}"
-                              f"\n└── CPU Cores: {num_processes}\n" + S)
+        leaks = []  # redacted candidates of every stage
+        with findings.kept():
             try:
-                with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
-                    for chunk_result in killer.pool_results(pool, worker, process_chunks):
-                        network_f_whitelist, pages, page_leaks, outcomes = chunk_result
-                        network_files_whitelist.extend(network_f_whitelist)
-                        scanned_pages.update(pages)
-                        leaks.extend(page_leaks)
-                        page_outcomes.update(outcomes)
-                        completed_chunks += 1
-                        logging.info(FG + f"Chunk {completed_chunks}/{total_chunks} completed: {len(network_f_whitelist)} Network URLs found, "
-                                          f"{len(page_leaks)} pages with candidates\n" + S)
-
-            except KeyboardInterrupt:
-                logging.info("\nNetwork scan cancelled by user")
-                return 1
+                status, partial_discovery = _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks)
+            except ScanInterrupted:
+                _write_early_report(leaks)
+                raise
+            except StageFailed:
+                return _write_early_report(leaks)
             except Exception as e:
-                logging.error("Error during network scanning (%s)", type(e).__name__)
-                return 1
-            _log_outcomes("Network resource scan", page_outcomes)
-
-        # The page workers already matched every page they requested, so the credential stage, and the
-        # --limit applied to it, covers only the other resources.
-        network_files_normalized = utils.deduplicate_script_urls(whitelist=network_files_whitelist, blacklist=scanned_pages)
-        network_files_normalized = [(base, resource) for base, resource in network_files_normalized
-                                    if url_in_scope(base, domains) and url_in_scope(resource, domains)]
-        logging.info(f'\n{len(network_files_normalized)} Normalized Network URLs were found')
-
-        network_files_scaled = UrlPrioritizer().prioritize_urls(urls=network_files_normalized, limit=url_limit, scope=domains)
-        end1 = time.perf_counter()
-        logging.info(FG + f'End Network Resource Scan: {end1-start1:.2f} Seconds needed' + S)
-
-        if not network_files_scaled:
-            return _write_scan_report(leaks, status, partial_discovery)
-
-        worker = partial(process_chunks_for_credentialsearch)
-
-        resource_outcomes: Counter = Counter()
-        # Modules that scripts import are fetched in further rounds on the same pool. They count against
-        # --limit like every other resource, and no URL is requested twice.
-        requested = set(scanned_pages) | {resource for _, resource in network_files_scaled}
-        budget = url_limit - len(network_files_scaled)
-        pending = network_files_scaled
-        rounds = 0
-
-        start2 = time.perf_counter()
-        logging.info(FY + f"\nStarting Credential Scan:"
-                          f"\n├── Total URLs: {len(network_files_scaled):,}"
-                          f"\n├── Total Chunks: {min(len(network_files_scaled), max(1, num_processes))}"
-                          f"\n└── CPU Cores: {num_processes}\n" + S)
-        try:
-            with killer.defer_pool_signals(), create_pool(processes=num_processes) as pool:
-                while pending:
-                    rounds += 1
-                    process_chunks = [(chunk, domains, host_connections) for chunk in utils.plan_chunks(pending, num_processes)]
-                    imported = []
-                    for completed_chunks, chunk_result in enumerate(killer.pool_results(pool, worker, process_chunks), 1):
-                        found_leaks, outcomes, imports = chunk_result
-                        leaks.extend(found_leaks)
-                        resource_outcomes.update(outcomes)
-                        imported.extend(imports)
-                        logging.info(FG + f"Chunk {completed_chunks}/{len(process_chunks)} completed: {len(found_leaks)} resources with candidates\n" + S)
-                    pending, over_limit = _next_imports(imported, requested, domains, budget)
-                    if pending and rounds > IMPORT_ROUNDS:
-                        logging.warning("%d imported modules not followed: imports nested deeper than %d rounds",
-                                        len(pending), IMPORT_ROUNDS)
-                        break
-                    if over_limit:
-                        logging.warning("%d imported modules skipped by the URL limit", over_limit)
-                    budget -= len(pending)
-                    requested.update(resource for _, resource in pending)
-                    if pending:
-                        logging.info(FY + f"\nFollowing imported modules, round {rounds + 1}: {len(pending):,} URLs\n" + S)
-
-        except KeyboardInterrupt:
-            logging.info("\nCredential scan cancelled by user")
-            return 1
-        except Exception as e:
-            logging.error("Error during credential scanning (%s)", type(e).__name__)
-            return 1
-        _log_outcomes("Credential scan", resource_outcomes)
-
-        end2 = time.perf_counter()
-        logging.info(FG + f"End Credential Leak Candidates Scan: {end2 - start2:.2f} Seconds needed\n" + S)
-        return _write_scan_report(leaks, status, partial_discovery)
+                logging.error("Unexpected error in main process (%s)", type(e).__name__)
+                return _write_early_report(leaks)
+            with killer.defer_pool_signals():
+                return _write_scan_report(leaks, status, partial_discovery)
 
     except Exception as e:
         logging.error("Unexpected error in main process (%s)", type(e).__name__)

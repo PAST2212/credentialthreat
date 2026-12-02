@@ -41,6 +41,7 @@ The workers have to survive multiprocessing:
 - Worker functions must stay module-level and picklable. `configure_platform_settings` uses `spawn` with the Proactor loop on Windows and `fork` on POSIX.
 - Workers ignore SIGINT and let the parent handle it.
 - A worker must not let a `BaseException` escape: that kills the process without resolving its pool result. Convert it, as `process_chunks_for_networksearch` does.
+- A chunk returns its findings only when it ends, so each worker also saves every finding at once with `findings.save`: redacted, one file per process, in a private folder that `findings.kept` deletes after the scan. When `_scan_stages` ends early (`StageFailed`, `ScanInterrupted` or any other exception), `_write_early_report` adds the saved findings that no chunk returned. Create a pool only with `create_pool`, which passes the folder to the workers. Every new place that makes a finding must save it.
 - The operating system can also kill a worker, for example for lack of memory. The pool replaces the process but not its chunk, so `pool_results` watches the processes and raises `WorkerDied`, which ends the stage with exit code 1. `WorkerPool` bounds the wait for the job queue's lock at teardown, because a worker killed while idle holds that lock forever.
 - The pool size is the physical core count minus one.
 
@@ -71,13 +72,13 @@ Links and resource references are resolved with `website.join_url` against the f
 
 Import direction matters, because a test checks that each scanner module imports in a fresh interpreter:
 
-- Scanner modules import `fetch`, `website`, `markup` and `interrupt_handler`, never `utils`. `utils` imports `networksearch`, so the reverse import would bring back a circular import.
+- Scanner modules import `fetch`, `website`, `markup`, `findings` and `interrupt_handler`, never `utils`. `interrupt_handler` imports `findings`, which imports no other module of the package. `utils` imports `networksearch`, so the reverse import would bring back a circular import.
 - `networksearch` also imports `credentialsearch` for the matcher, so `credentialsearch` must not import `networksearch`.
 
 Exit codes are:
 
 - `0`: the scan completed.
-- `1`: any discovery query failed (the report is still written), a stage raised an error, or the scan was interrupted.
+- `1`: any discovery query failed, a stage raised an error, or the scan was interrupted. The report is written in each case, with what was found until then.
 - `2`: `domains.txt` contains no domains.
 
 ### `coverage` subcommand
