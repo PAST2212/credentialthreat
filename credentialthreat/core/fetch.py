@@ -46,6 +46,17 @@ def website_session(connector: aiohttp.BaseConnector, timeout: aiohttp.ClientTim
                                  max_line_size=MAX_HEADER_BYTES, max_field_size=MAX_HEADER_BYTES)
 
 
+# A host is given up when this many requests in a row got no answer, over at least this time. The time keeps a host
+# that restarts or is unreachable for a moment. Requests count, not URLs: a retry queues behind the other URLs in
+# flight, so with pauses of 30 seconds it took 50 minutes until ten URLs had used up their attempts.
+GIVE_UP_FAILURES = 10
+GIVE_UP_SECONDS = 120.0
+
+
+class HostGivenUp(Exception):
+    """The host answered none of its recent requests, so it gets no further ones."""
+
+
 class HostPacer:
     """Per-host request pacing inside one worker process (additive increase, multiplicative decrease).
 
@@ -65,6 +76,8 @@ class HostPacer:
         self.rates: dict[str, float] = {}
         self.next_slot: dict[str, float] = {}
         self.paused_until: dict[str, float] = {}
+        self.failures: dict[str, tuple[int, float]] = {}  # requests without an answer in a row, and since when
+        self.given_up: set[str] = set()
         self._in_flight: dict[str, asyncio.Semaphore] = {}
 
     @contextlib.asynccontextmanager
@@ -86,6 +99,8 @@ class HostPacer:
     async def wait(self, host: str) -> None:
         sleep = self.sleep or asyncio.sleep
         while True:
+            if host in self.given_up:
+                raise HostGivenUp
             now = self.clock()
             slot = max(now, self.next_slot.get(host, now), self.paused_until.get(host, now))
             if slot <= now:
@@ -97,7 +112,15 @@ class HostPacer:
         self.rates[host] = max(self.floor, self.rates.get(host, self.start) / 2)
         self.paused_until[host] = max(self.paused_until.get(host, 0.0), self.clock() + delay)
 
+    def failed(self, host: str) -> None:
+        """Count a request that cost time and got no answer: HTTP 429 or 503, a timeout or a dropped connection."""
+        count, since = self.failures.get(host, (0, self.clock()))
+        self.failures[host] = (count + 1, since)
+        if count + 1 >= GIVE_UP_FAILURES and self.clock() - since >= GIVE_UP_SECONDS:
+            self.given_up.add(host)
+
     def succeeded(self, host: str) -> None:
+        self.failures.pop(host, None)
         rate = self.rates.get(host, self.start)
         if rate < self.start:
             self.rates[host] = min(self.start, rate + self.start / 32)
@@ -183,7 +206,7 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
 
     Redirects are followed only to URLs inside ``scope`` (at most MAX_REDIRECTS hops); every hop
     goes through the same connector checks. 429/503 and read timeouts are retried, connect timeouts
-    up to ``connect_retries`` times. Bot challenges and binary content types are not downloaded, a generic type
+    up to ``connect_retries`` times. A host that stays without an answer is given up (``HostPacer.failed``). Bot challenges and binary content types are not downloaded, a generic type
     is read unless its first chunk holds a NUL byte, and bodies are cut at ``max_bytes``. Error-status bodies are returned for scanning but counted as
     ``HTTP <status> read``, not ``ok``. Each call adds exactly one entry to ``outcomes``.
     """
@@ -212,43 +235,50 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                             delay = retry_delay(response.headers, attempt)
                             if pacer is not None:
                                 pacer.throttled(host, delay)  # the next attempt waits in pacer.wait
+                                pacer.failed(host)
                             if attempt >= MAX_ATTEMPTS:
                                 outcomes[f"HTTP {status}"] += 1
                                 return None
                             wait = 0.0 if pacer is not None else delay
                         else:
+                            content_type = (response.headers.get("Content-Type") or "").strip()
+                            redirect, binary = 300 <= status < 400, bool(BINARY_CONTENT.match(content_type))
+                            body = None if redirect or binary else await _read_text(
+                                response, max_bytes, sniff=bool(GENERIC_CONTENT.match(content_type)))
                             if pacer is not None:
                                 pacer.succeeded(host)
-                            if 300 <= status < 400:
+                            if redirect:
                                 target = _redirect_target(url, response.headers.get("Location"), scope)
                                 if target is None:
                                     outcomes["redirect skipped"] += 1
                                     return None
                                 url = target
                                 break
-                            content_type = (response.headers.get("Content-Type") or "").strip()
-                            if BINARY_CONTENT.match(content_type):
+                            if body is None:
                                 outcomes["binary"] += 1
                                 return None
-                            read = await _read_text(response, max_bytes, sniff=bool(GENERIC_CONTENT.match(content_type)))
-                            if read is None:
-                                outcomes["binary"] += 1
-                                return None
-                            text, truncated = read
+                            text, truncated = body
                             if 200 <= status < 300:
                                 outcomes["truncated" if truncated else "ok"] += 1
                             else:
                                 outcomes[f"HTTP {status} read"] += 1
                             return Page(url, status, text, content_type.lower())
+            except HostGivenUp:
+                outcomes["host given up"] += 1
+                return None
             except aiohttp.ConnectionTimeoutError:
                 # A host that did not accept a connection rarely does on a second try. But when CPU-bound
                 # work blocks the event loop past sock_connect, a connection that succeeded ends the same way.
                 connect_timeouts += 1
+                if pacer is not None:
+                    pacer.failed(host)
                 if connect_timeouts > connect_retries:
                     outcomes["connect timeout"] += 1
                     return None
                 attempt -= 1  # the retry does not use up the attempts for 429/503 and read timeouts
             except (asyncio.TimeoutError, aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError) as exc:
+                if pacer is not None:
+                    pacer.failed(host)
                 if attempt >= MAX_ATTEMPTS:
                     outcomes["timeout" if isinstance(exc, asyncio.TimeoutError) else "connection"] += 1
                     return None

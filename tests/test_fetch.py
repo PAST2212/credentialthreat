@@ -87,6 +87,94 @@ class HostPacerTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(sent_at[1] - sent_at[0], 3.0)
 
 
+class GivenUpHostTests(unittest.IsolatedAsyncioTestCase):
+    """A host that answered nothing but errors kept its URLs busy for hours: 2,000 URLs behind 429s took 600 minutes."""
+
+    def setUp(self):
+        self.clock = FakeClock()
+        self.pacer = HostPacer(clock=self.clock.now, sleep=self.clock.sleep)
+        self.outcomes = Counter()
+
+    async def fetch_all(self, count, answer, host="www.example.com", seconds=0.0):
+        """Fetch `count` pages of a host; `answer(n)` is the reply to its n-th request, which takes `seconds`."""
+        requests = 0
+
+        def get(url, **kwargs):
+            nonlocal requests
+            requests += 1
+            self.clock.time += seconds
+            return session_returning(answer(requests)).get(url)
+
+        session = Mock(get=get)
+        pages = [await fetch_text(session, f"https://{host}/p/{number}", {}, scope=SCOPE, pacer=self.pacer,
+                                  outcomes=self.outcomes, sleep=self.clock.sleep, connect_retries=1)
+                 for number in range(count)]
+        return requests, pages
+
+    async def test_a_host_that_never_answers_is_given_up(self):
+        answers = {
+            "HTTP 503": (lambda n: response(503), 0.1),
+            "HTTP 429": (lambda n: response(429, "", {"Retry-After": "3600"}), 0.1),
+            "timeout": (lambda n: TimeoutError(), 30.0),
+            "connect timeout": (lambda n: aiohttp.ConnectionTimeoutError(), 5.0),
+            "connection": (lambda n: aiohttp.ServerDisconnectedError(), 1.0),
+        }
+        for reason, (answer, seconds) in answers.items():
+            with self.subTest(reason=reason):
+                self.setUp()
+                await self.fetch_all(400, answer, seconds=seconds)
+                self.assertEqual(set(self.outcomes), {reason, "host given up"})
+                self.assertEqual(sum(self.outcomes.values()), 400)  # still one outcome per URL
+                self.assertLess(self.clock.time, 10 * 60)
+
+    async def test_a_host_that_never_finishes_a_body_is_given_up(self):
+        async def stalling(size):
+            raise TimeoutError
+            yield b""
+
+        def answer(n):
+            stalled = response(200, "", {"Content-Type": "text/html"})
+            stalled.content = Mock(iter_chunked=stalling)
+            return stalled
+
+        await self.fetch_all(400, answer, seconds=30.0)
+        self.assertEqual(set(self.outcomes), {"timeout", "host given up"})
+        self.assertLess(self.clock.time, 10 * 60)
+
+    async def test_redirects_and_binary_files_count_as_answers(self):
+        for answer in (response(302, "", {"Location": "https://other.invalid/"}), response(200, "", {"Content-Type": "image/png"})):
+            self.setUp()
+            await self.fetch_all(100, lambda n: answer if n % 10 == 0 else response(503))
+            self.assertNotIn("host given up", self.outcomes)
+
+    async def test_a_given_up_host_costs_no_more_time_and_other_hosts_go_on(self):
+        await self.fetch_all(50, lambda n: response(503))
+        self.assertIn("host given up", self.outcomes)
+        waited = self.clock.time
+        requests, _ = await self.fetch_all(50, lambda n: response(200, "late"))
+        self.assertEqual((requests, self.clock.time), (0, waited))
+        requests, pages = await self.fetch_all(3, lambda n: response(200, "ok"), host="shop.example.com")
+        self.assertEqual((requests, [page.text for page in pages]), (3, ["ok"] * 3))
+
+    async def test_a_host_that_answers_now_and_then_is_kept(self):
+        for status in (200, 404):
+            with self.subTest(status=status):
+                self.setUp()
+                await self.fetch_all(200, lambda n: response(status) if n % 10 == 0 else response(503))
+                self.assertNotIn("host given up", self.outcomes)
+
+    async def test_a_short_outage_does_not_give_up_the_host(self):
+        await self.fetch_all(30, lambda n: aiohttp.ConnectionTimeoutError(), seconds=1.0)  # one minute
+        requests, pages = await self.fetch_all(1, lambda n: response(200, "back"))
+        self.assertEqual((requests, pages[0].text), (1, "back"))
+        self.assertNotIn("host given up", self.outcomes)
+
+    async def test_failures_that_cost_no_time_do_not_give_up_the_host(self):
+        refused = lambda n: aiohttp.ClientConnectorError(Mock(), OSError("refused"))
+        requests, _ = await self.fetch_all(100, refused, seconds=2.0)
+        self.assertEqual((requests, dict(self.outcomes)), (100, {"connection": 100}))
+
+
 class FetchTests(unittest.IsolatedAsyncioTestCase):
     async def fetch(self, session, url=PAGE, scope=SCOPE, **kwargs):
         self.sleep = AsyncMock()
