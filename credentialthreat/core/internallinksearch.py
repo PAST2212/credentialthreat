@@ -46,7 +46,7 @@ class ScanerInternalLinks:
             if not link:
                 return None
             url = canonical_url(join_url(page_url, link))
-        except AttributeError:
+        except (AttributeError, ValueError):  # unescape refuses a character number of more than 4,300 digits
             return None
         if url is None or is_binary_url(url):
             return None

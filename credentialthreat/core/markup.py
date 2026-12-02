@@ -20,7 +20,7 @@ ATTRIBUTES = re.compile(r"([^ \t\n\r\f/>][^ \t\n\r\f/>=]*+)"
 TOKEN = re.compile(r"<(?:!--|!\[CDATA\[|[!?/]|(?=[a-zA-Z]))")
 COMMENT_END = re.compile(r"--!?>")
 RAW_TEXT_END = {name: re.compile(rf"</{name}(?=[ \t\n\r\f/>])", re.IGNORECASE | re.ASCII) for name in ("script", "style")}
-REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)[;=]?")
+REFERENCE = re.compile(r"&(?:#[0-9]{1,20}|#[xX][0-9a-fA-F]{1,20}|[a-zA-Z][a-zA-Z0-9]*)[;=]?")  # Python refuses to convert endless numbers
 
 
 @dataclass(frozen=True)

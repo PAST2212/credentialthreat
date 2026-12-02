@@ -71,7 +71,7 @@ Links and resource references are resolved with `website.join_url` against the f
 
 Import direction matters, because a test checks that each scanner module imports in a fresh interpreter:
 
-- Scanner modules import `fetch`, `website` and `interrupt_handler`, never `utils`. `utils` imports `networksearch`, so the reverse import would bring back a circular import.
+- Scanner modules import `fetch`, `website`, `markup` and `interrupt_handler`, never `utils`. `utils` imports `networksearch`, so the reverse import would bring back a circular import.
 - `networksearch` also imports `credentialsearch` for the matcher, so `credentialsearch` must not import `networksearch`.
 
 Exit codes are:

@@ -46,6 +46,17 @@ class RootPageTests(unittest.IsolatedAsyncioTestCase):
                          [("https://www.example.com", "https://www.example.com", [("api_key", "[REDACTED]")])])
 
 
+    async def test_a_reference_to_an_endless_character_number_does_not_cost_the_other_links(self):
+        # Python refuses to convert a number of more than 4,300 digits.
+        for number in ("&#" + "9" * 5000 + ";", "&amp;#" + "9" * 5000 + ";", "&#x" + "f" * 5000 + ";"):
+            with self.subTest(number=number[:8]):
+                session = session_returning(response(
+                    200, f'<a href="/x{number}">x</a><a href="/kontakt">x</a><script src="/app.js"></script>'))
+                scanner = ScanerInternalLinks(scope=["example.com"])
+                links = await scanner._fetch_internal_links("www.example.com", PSL, {}, session)
+                self.assertIn("https://www.example.com/kontakt", links)
+                self.assertEqual([item.script_url for item in scanner.resources], ["https://www.example.com/app.js"])
+
     async def test_a_failure_while_collecting_resources_keeps_the_links_and_candidates(self):
         marker = "PRIVATEFIXTUREONLY"
         session = session_returning(response(200, f'<a href="/kontakt">x</a><script>api_key = "{marker}";</script>'))
