@@ -58,6 +58,10 @@ def shared_tls_context() -> ssl.SSLContext:
     return load_tls_context()
 
 
+# Per session. aiohttp bounds the connections in use, not the finished ones it keeps open for a next request.
+MAX_IDLE_CONNECTIONS = 100
+
+
 class PublicDestinationConnector(aiohttp.TCPConnector):
     def __init__(self, *args, ssl=True, **kwargs):
         # `True` is aiohttp's verified default context; verify against the wider trust store instead.
@@ -70,6 +74,16 @@ class PublicDestinationConnector(aiohttp.TCPConnector):
         if not answers or not all(_public_destination(answer["host"]) for answer in answers):
             raise DestinationBlocked("Destination requires public unicast addresses")
         return answers
+
+    def _release(self, *args, **kwargs):
+        super()._release(*args, **kwargs)
+        while sum(map(len, self._conns.values())) > MAX_IDLE_CONNECTIONS:
+            # Each queue holds (connection, time of its last use), oldest first; an empty queue has no key.
+            key = min(self._conns, key=lambda key: self._conns[key][0][1])
+            connection, _ = self._conns[key].popleft()
+            if not self._conns[key]:
+                del self._conns[key]
+            connection.close()
 
 
 def dns_name(host: str) -> str:
