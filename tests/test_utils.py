@@ -1,7 +1,15 @@
+import asyncio
+from pathlib import Path
+import runpy
+import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 
-from credentialthreat.core import utils
+from credentialthreat.core import files, utils
+
+
+CLI = runpy.run_path(str(Path(__file__).resolve().parents[1] / "credentialthreat.py"))
 
 
 def pick(urls, limit):
@@ -121,6 +129,31 @@ class ChunkPlanTests(unittest.TestCase):
 
     def test_empty_input_produces_no_chunks(self):
         self.assertEqual(utils.plan_chunks([], workers=5), [])
+
+
+class NewerVersionTests(unittest.TestCase):
+    """The README promises Python 3.12 or later, so nothing may rely on an API that a later release removes."""
+
+    def test_platform_settings_need_no_event_loop_policy(self):
+        # Python 3.14 deprecates event loop policies and 3.16 removes them.
+        with patch.object(utils.multiprocessing, "set_start_method") as start_method, \
+                patch.object(asyncio, "set_event_loop_policy", create=True, side_effect=AttributeError("removed in 3.16")):
+            utils.configure_platform_settings()
+        start_method.assert_called_once()
+
+    def test_domain_parsing_uses_no_deprecated_suffix_property(self):
+        folders = [name for name in vars(files) if name.startswith(("INPUT_", "OUTPUT_"))]
+        self.assertEqual(len(folders), 2)
+        with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings(), \
+                patch.multiple(files, **dict.fromkeys(folders, Path(folder))):
+            warnings.simplefilter("error", DeprecationWarning)
+            (Path(folder) / "domains.txt").write_text("docs.example.co.uk", encoding="utf-8")
+            self.assertEqual(files.ManageFiles().get_domains(), ["docs.example.co.uk"])
+            self.assertEqual(CLI["coverage_domain"]("docs.example.co.uk"), "docs.example.co.uk")
+            site = "https://docs.example.co.uk"
+            files.ManageFiles.write_csv_result_file([(site, site, [("api_key", "[REDACTED]")])])
+            report, = Path(folder).glob("*.csv")
+            self.assertIn(";example.co.uk;", report.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

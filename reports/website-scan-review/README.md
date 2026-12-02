@@ -57,9 +57,9 @@ Yelp treats detections from different plugins as distinct evidence. Here, a row 
 
 Stripe documents public client-side keys and confidential server-side keys. The report preserves an occurrence for owner review and describes the uncertainty. [Stripe key types](https://docs.stripe.com/keys)
 
-The connector uses aiohttp 3.11.10's internal `_resolve_host` hook because it covers DNS results, cache hits and IP literals. When updating aiohttp, run the transport tests against the new version. [Pinned connector source](https://github.com/aio-libs/aiohttp/blob/v3.11.10/aiohttp/connector.py#L908-L947)
+The connector uses aiohttp's internal `_resolve_host` hook because it covers DNS results, cache hits and IP literals. It was written for aiohttp 3.11.10 and checked again for 3.14.5, the pinned version since December 2026. When updating aiohttp, run the transport tests against the new version. [Pinned connector source](https://github.com/aio-libs/aiohttp/blob/v3.14.5/aiohttp/connector.py#L1106-L1210)
 
-In the pinned aiohttp release, formatting a `ClientResponseError` includes both the server message and the request URL. Discovery diagnostics select individual fields from the exception. [Pinned exception source](https://github.com/aio-libs/aiohttp/blob/v3.11.10/aiohttp/client_exceptions.py#L105-L113)
+In the pinned aiohttp release, formatting a `ClientResponseError` includes both the server message and the request URL. Discovery diagnostics select individual fields from the exception. [Pinned exception source](https://github.com/aio-libs/aiohttp/blob/v3.14.5/aiohttp/client_exceptions.py#L109-L117)
 
 ## Verification
 

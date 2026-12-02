@@ -80,7 +80,7 @@ def parse_arguments():
 
 def coverage_domain(value):
     host = dns_name(value)
-    if not host or not SUFFIXES(host).registered_domain:
+    if not host or not SUFFIXES(host).top_domain_under_public_suffix:
         raise argparse.ArgumentTypeError("expected a DNS hostname with a registered domain")
     return host
 

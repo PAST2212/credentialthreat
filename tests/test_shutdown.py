@@ -107,7 +107,6 @@ class ShutdownTests(unittest.TestCase):
 
                 for sig in (signal.SIGINT, signal.SIGTERM):
                     stack.callback(signal.signal, sig, signal.getsignal(sig))
-                stack.callback(asyncio.set_event_loop_policy, asyncio.get_event_loop_policy())
                 stack.enter_context(patch.object(mp, "set_start_method"))
                 files = Mock()
                 files.return_value.get_domains.return_value = ["example.invalid"]

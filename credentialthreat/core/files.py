@@ -36,7 +36,7 @@ class ManageFiles:
             if not entry or entry.startswith("#"):
                 continue
             host = dns_name(entry)
-            if not host or not SUFFIXES(host).registered_domain:
+            if not host or not SUFFIXES(host).top_domain_under_public_suffix:
                 raise ValueError(f"Invalid domain in {file} on line {line_number}")
             domains.append(host)
         return domains
@@ -55,7 +55,7 @@ class ManageFiles:
             for origin, resource, matches in iterables:
                 base = report_origin(origin)
                 source = report_origin(resource)
-                domain = SUFFIXES(base).registered_domain
+                domain = SUFFIXES(base).top_domain_under_public_suffix
                 for label, _ in matches:
                     description = f"Unverified {label} [REDACTED]"
                     if not {"public_key", "certificate", "stripe_publishable_key"}.isdisjoint(label.split(" + ")):

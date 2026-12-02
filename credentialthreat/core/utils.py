@@ -5,7 +5,6 @@ import logging
 from collections import deque
 from urllib.parse import urlsplit
 from typing import Union
-import asyncio
 import multiprocessing
 import psutil
 import sys
@@ -25,8 +24,7 @@ def get_workers() -> int:
 # Function to configure cross-platform settings
 def configure_platform_settings():
     if sys.platform.startswith('win'):
-        # The native proactor wakes its I/O wait when the main thread receives a signal.
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+        # The default Proactor loop wakes its I/O wait when the main thread receives a signal.
         multiprocessing.set_start_method('spawn', force=True)
     else:
         multiprocessing.set_start_method('fork', force=True)
