@@ -2,6 +2,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import tldextract
 from bs4 import BeautifulSoup
@@ -101,6 +102,29 @@ class PageCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scanner.pages, {PAGE})
         self.assertEqual(dict(scanner.outcomes), {"bot challenge": 1})
 
+    async def test_one_broken_reference_does_not_cost_the_rest_of_the_page(self):
+        for broken in ('<script src="//[cdn]/x.js"></script>', '<link href="https://[host]/x.css">',
+                       '<script>require("//[cdn]/x.js")</script>', '<script>import "https://[cdn]/x.js"</script>'):
+            with self.subTest(broken=broken):
+                session = session_returning(response(
+                    200, f'<script>api_key = "FIXTUREONLYVALUE";</script>{broken}<script src="/app.js"></script>',
+                    {"Content-Type": "text/html"}))
+                scanner = ScanerNetworkResources(scope=["example.com"])
+                resources, candidates = await scanner._fetch_network_sources(PAGE, ["example.com"], PSL, {}, session)
+                self.assertEqual([item.script_url for item in resources], ["https://www.example.com/app.js"])
+                self.assertEqual(len(candidates), 1)
+
+    async def test_a_failure_while_collecting_references_keeps_the_candidates_and_is_logged(self):
+        marker = "PRIVATEFIXTUREONLY"
+        session = session_returning(response(200, f'<script>api_key = "{marker}";</script>', {"Content-Type": "text/html"}))
+        scanner = ScanerNetworkResources(scope=["example.com"])
+        with patch("credentialthreat.core.networksearch.module_imports", side_effect=RuntimeError(marker)), \
+                self.assertLogs(level="ERROR") as logs:
+            resources, candidates = await scanner._fetch_network_sources(PAGE + "?" + marker, ["example.com"], PSL, {}, session)
+        self.assertEqual(len(candidates), 1)
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn(marker, str(logs.output) + str(candidates) + str(resources))
+
     async def test_unreadable_page_is_recorded_without_candidates(self):
         session = session_returning(response(200, "", {"Content-Type": "application/pdf"}))
         scanner = ScanerNetworkResources(scope=["example.com"])
@@ -132,7 +156,7 @@ class ResourceExtractionTests(unittest.TestCase):
                 '<link rel="canonical" href="/p/1-canonical"><link rel="next" href="/p/2">'
                 '<link rel="stylesheet" href="/css/site.css"><link rel="preload" as="script" href="/js/boot.js">'
                 '<link rel="modulepreload" href="/js/module.mjs"><link rel="manifest" href="/site.webmanifest">')
-        resources, _ = ScanerNetworkResources().scan_page(PAGE, html, BeautifulSoup(html, "html.parser"), ["example.com"])
+        resources = ScanerNetworkResources().page_references(PAGE, BeautifulSoup(html, "html.parser"), ["example.com"])
         self.assertCountEqual([item.script_url for item in resources], [
             "https://www.example.com/blog/feed/", "https://www.example.com/p/1.md",
             "https://www.example.com/p/1-canonical", "https://www.example.com/p/2",

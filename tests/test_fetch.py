@@ -190,6 +190,12 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(redirect.content.reads, 0)
                 self.assertEqual(self.outcomes, Counter({"redirect skipped": 1}))
 
+    async def test_redirect_to_something_that_is_no_url_is_skipped(self):
+        for location in ("//[cdn]/x", "https://[host", "//a℀b.example.com/"):
+            with self.subTest(location=location), self.assertNoLogs(level="ERROR"):
+                self.assertIsNone(await self.fetch(session_returning(response(302, "", {"Location": location}))))
+                self.assertEqual(self.outcomes, Counter({"redirect skipped": 1}))
+
     async def test_without_a_scope_no_redirect_is_followed(self):
         session = session_returning(response(301, "", {"Location": "/de/"}))
         self.assertIsNone(await self.fetch(session, scope=()))

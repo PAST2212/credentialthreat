@@ -67,15 +67,12 @@ class ScanerNetworkResources:
                 pass
         return BeautifulSoup(markup, 'html.parser')
 
-    async def _get_request(self, url: str, header, session: aiohttp.ClientSession) -> Union[None, tuple[Page, BeautifulSoup]]:
-        """The page as read (final URL, status, text, content type) and its parsed markup, or None when it could not be read."""
+    async def _get_request(self, url: str, header, session: aiohttp.ClientSession) -> Union[None, Page]:
+        """The page as read (final URL, status, text, content type), or None when it could not be read."""
         # Parsing or matching another page can block this worker's loop past sock_connect and turn a connection
         # that succeeded into a connect timeout, so retry once (a dead host costs one more connect timeout).
-        page = await fetch_text(session, url, header, scope=self.scope, limiter=self.rate_limiter,
+        return await fetch_text(session, url, header, scope=self.scope, limiter=self.rate_limiter,
                                 pacer=self.pacer, outcomes=self.outcomes, connect_retries=1)
-        if page is None:
-            return None
-        return page, self.parse(page)
 
     @staticmethod
     def _clean_url(url: str) -> str:
@@ -105,13 +102,15 @@ class ScanerNetworkResources:
                 results.append(ScrapNetworkUrls(base_url, full_url))
         return results
 
-    def scan_page(self, url: str, text: str, soup: BeautifulSoup, domains_input) -> tuple[list[ScrapNetworkUrls], list[tuple]]:
-        """Resources a fetched page references, and the redacted candidates in its text."""
-        results = []
-        candidates = []
-        if findings := self.matcher._findings(text):
-            candidates.append((report_origin(url), report_origin(url), findings))
+    def page_candidates(self, page: Page) -> list[tuple]:
+        """The redacted candidates in a fetched page's text."""
+        if findings := self.matcher._findings(page.text):
+            return [(report_origin(page.url), report_origin(page.url), findings)]
+        return []
 
+    def page_references(self, url: str, soup: BeautifulSoup, domains_input) -> list[ScrapNetworkUrls]:
+        """Resources a fetched page references."""
+        results = []
         for script in soup.find_all("script"):
             results.extend(self._extract_url(script, 'src', url, domains_input, None))
             results.extend(self._extract_url(script, 'data-src', url, domains_input, None))
@@ -133,7 +132,7 @@ class ScanerNetworkResources:
                 for reference in references:
                     if imported_url := resolve_reference(url, reference, domains_input):
                         results.append(ScrapNetworkUrls(url, imported_url))
-        return results, candidates
+        return results
 
     async def _fetch_network_sources(self, url: str, domains_input: list[str], tld_extract: tldextract.tldextract.TLDExtract, header, session: aiohttp.ClientSession) -> tuple[list[ScrapNetworkUrls], list[tuple]]:
         """Resources the page references, and the redacted candidates in the page text itself.
@@ -147,18 +146,19 @@ class ScanerNetworkResources:
             if not url_in_scope(url, domains_input):
                 return results, candidates
             self.pages.add(url)
-            fetched = await self._get_request(url, header, session)
-            if fetched is not None:
-                page, soup = fetched
+            page = await self._get_request(url, header, session)
+            if page is not None:
                 url = page.url
                 self.pages.add(url)
-                results, candidates = self.scan_page(url, page.text, soup, domains_input)
+                # The candidates come first: they are kept when a page's markup defeats the rest.
+                candidates = self.page_candidates(page)
+                results = self.page_references(url, self.parse(page), domains_input)
                 # A script in the page list (from a URL source, for example) is not fetched again in the
                 # credential stage, so the modules it imports become resources here.
                 results.extend(ScrapNetworkUrls(url, module) for module in script_imports(page, domains_input))
 
-        except Exception:
-            self.pages.add(url)
+        except Exception as exc:
+            logger.error("Page processing failed (%s)", type(exc).__name__)
 
         return results, candidates
 

@@ -1,6 +1,11 @@
 import unittest
 
-from credentialthreat.core.website import canonical_url, is_binary_url, module_imports
+from credentialthreat.core.website import canonical_url, is_binary_url, module_imports, resolve_reference
+
+
+# References that urljoin refuses with a ValueError: a broken IPv6 host, and a host with a character that Unicode
+# normalization turns into a slash.
+UNPARSABLE_REFERENCES = ("//[cdn]/x.js", "//[bad", "https://[host]/x.js", "//a℀b.example.com/x.js")
 
 
 class ModuleImportTests(unittest.TestCase):
@@ -47,6 +52,13 @@ class CanonicalUrlTests(unittest.TestCase):
                     "https://user:secret@shop.example.com/", "ftp://shop.example.com/x", ""):
             with self.subTest(raw=raw):
                 self.assertIsNone(canonical_url(raw))
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_a_reference_that_is_no_url_resolves_to_nothing(self):
+        for reference in UNPARSABLE_REFERENCES:
+            with self.subTest(reference=reference):
+                self.assertIsNone(resolve_reference("https://www.example.com/", reference, ["example.com"]))
 
 
 class BinaryUrlTests(unittest.TestCase):

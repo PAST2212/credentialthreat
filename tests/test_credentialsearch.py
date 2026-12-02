@@ -36,6 +36,17 @@ class ThrottledResourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dict(scanner.outcomes), {"HTTP 429": 1})
 
 
+class BrokenImportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_broken_import_does_not_cost_the_script_its_candidates_or_other_imports(self):
+        session = session_returning(response(
+            200, 'import "https://[cdn]/b.js"; import "./c.js"; api_key = "FIXTUREONLYVALUE";',
+            {"Content-Type": "application/javascript"}))
+        scanner = ScanerCredentials(scope=["example.com"])
+        result = await scanner._get_request((SITE, SITE + "/app.js"), {}, session)
+        self.assertEqual(result, (SITE, SITE, [("api_key", "[REDACTED]")]))
+        self.assertEqual(scanner.imports, {(SITE, SITE + "/c.js")})
+
+
 def case_insensitive_findings(scanner, data):
     """The matcher's previous implementation: the assignment rule run with IGNORECASE on the raw text."""
     labels_by_span = {}

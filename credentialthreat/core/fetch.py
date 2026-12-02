@@ -10,11 +10,11 @@ import logging
 import random
 import re
 import time
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import aiohttp
 
-from credentialthreat.core.website import DestinationBlocked, canonical_url, url_in_scope
+from credentialthreat.core.website import DestinationBlocked, canonical_url, join_url, url_in_scope
 
 
 logger = logging.getLogger(__name__)
@@ -157,7 +157,7 @@ def retry_delay(headers, attempt: int) -> float:
 def _redirect_target(url: str, location: str | None, scope) -> str | None:
     if not location or not scope:
         return None
-    target = canonical_url(urljoin(url, location))
+    target = canonical_url(join_url(url, location))
     return target if target and url_in_scope(target, scope) else None
 
 

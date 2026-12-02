@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import tldextract
 
@@ -43,6 +44,19 @@ class RootPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(item.origin_url, item.script_url) for item in scanner.resources], [(page, page + "app.js")])
         self.assertEqual(scanner.candidates,
                          [("https://www.example.com", "https://www.example.com", [("api_key", "[REDACTED]")])])
+
+
+    async def test_a_failure_while_collecting_resources_keeps_the_links_and_candidates(self):
+        marker = "PRIVATEFIXTUREONLY"
+        session = session_returning(response(200, f'<a href="/kontakt">x</a><script>api_key = "{marker}";</script>'))
+        scanner = ScanerInternalLinks(scope=["example.com"])
+        with patch("credentialthreat.core.networksearch.module_imports", side_effect=RuntimeError(marker)), \
+                self.assertLogs(level="ERROR") as logs:
+            links = await scanner._fetch_internal_links("www.example.com", PSL, {}, session)
+        self.assertEqual(links, {"https://www.example.com/", "https://www.example.com/kontakt"})
+        self.assertEqual(len(scanner.candidates), 1)
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn(marker, str(logs.output) + str(scanner.candidates))
 
 
 class LinkResolutionTests(unittest.TestCase):

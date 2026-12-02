@@ -2,20 +2,18 @@
 
 import asyncio
 from html import unescape
-from urllib.parse import urljoin
 import logging
 from typing import Union
 import warnings
-from bs4 import BeautifulSoup
 from bs4 import MarkupResemblesLocatorWarning
 from bs4 import XMLParsedAsHTMLWarning
 import aiohttp
 import tldextract
 from collections import Counter
-from credentialthreat.core.fetch import HostPacer, fetch_text, get_header, website_session
+from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
 from credentialthreat.core.networksearch import ScanerNetworkResources, ScrapNetworkUrls
-from credentialthreat.core.website import PublicDestinationConnector, canonical_url, is_binary_url
+from credentialthreat.core.website import PublicDestinationConnector, canonical_url, is_binary_url, join_url
 from aiolimiter import AsyncLimiter
 
 logger = logging.getLogger(__name__)
@@ -41,13 +39,10 @@ class ScanerInternalLinks:
         self.candidates: list[tuple] = []  # redacted candidates in the start page texts
         self.page_scanner = ScanerNetworkResources()  # only its parsing and rules are used; it sends no requests
 
-    async def _get_request(self, url: str, header: dict, session: aiohttp.ClientSession) -> Union[tuple[str, str, BeautifulSoup], None]:
-        """Final page URL, page text and parsed markup, or None when the page could not be read."""
-        page = await fetch_text(session, url, header, scope=self.scope, limiter=self.rate_limiter,
+    async def _get_request(self, url: str, header: dict, session: aiohttp.ClientSession) -> Union[Page, None]:
+        """The start page as read, or None when it could not be read."""
+        return await fetch_text(session, url, header, scope=self.scope, limiter=self.rate_limiter,
                                 pacer=self.pacer, outcomes=self.outcomes)
-        if page is None:
-            return None
-        return page.url, page.text, self.page_scanner.parse(page)
 
     @staticmethod
     def _process_link(link: str, page_url: str) -> Union[str, None]:
@@ -56,8 +51,8 @@ class ScanerInternalLinks:
             link = unescape(link.strip())
             if not link:
                 return None
-            url = canonical_url(urljoin(page_url, link))
-        except (AttributeError, ValueError):
+            url = canonical_url(join_url(page_url, link))
+        except AttributeError:
             return None
         if url is None or is_binary_url(url):
             return None
@@ -68,18 +63,18 @@ class ScanerInternalLinks:
         start_url = 'https://' + domain + '/'
         self.pages.add(start_url)
         try:
-            if fetched := await self._get_request(start_url, header, session):
-                page_url, text, soup = fetched
-                self.pages.add(page_url)
-                results.add(page_url)
-                resources, candidates = self.page_scanner.scan_page(page_url, text, soup, self.scope)
-                self.resources.extend(resources)
-                self.candidates.extend(candidates)
+            if page := await self._get_request(start_url, header, session):
+                self.pages.add(page.url)
+                results.add(page.url)
+                # In this order a failure in a later step keeps what the earlier ones found.
+                self.candidates.extend(self.page_scanner.page_candidates(page))
+                soup = self.page_scanner.parse(page)
                 for anchor in soup.find_all('a'):
                     href = anchor.get("href")
                     if href:
-                        if processed_link := self._process_link(href, page_url):
+                        if processed_link := self._process_link(href, page.url):
                             results.add(processed_link)
+                self.resources.extend(self.page_scanner.page_references(page.url, soup, self.scope))
         except Exception as e:
             logger.error("Internal link processing failed (%s)", type(e).__name__)
 

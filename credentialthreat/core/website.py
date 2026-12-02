@@ -141,9 +141,17 @@ def is_binary_url(value: str) -> bool:
     return "." in name and name.rsplit(".", 1)[-1].lower() in BINARY_EXTENSIONS
 
 
+def join_url(base_url: str, reference: str) -> str:
+    """`urljoin`, with an empty result instead of a ValueError for a reference that is no URL, such as `//[cdn]/x.js`."""
+    try:
+        return urljoin(base_url, reference)
+    except ValueError:
+        return ""
+
+
 def resolve_reference(base_url: str, reference: str, scope) -> str | None:
     """Absolute, canonical, in-scope URL of a text resource that `base_url` references, or None."""
-    full_url = canonical_url(urljoin(base_url, reference))
+    full_url = canonical_url(join_url(base_url, reference))
     if full_url and url_in_scope(full_url, scope) and not is_binary_url(full_url):
         return full_url
     return None
