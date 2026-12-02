@@ -122,6 +122,7 @@ Rules live in `ScanerCredentials.__init__`:
 - **No sensitive output.** Logs, console output and CSV never contain matched values, full URLs, paths, queries or target hostnames.
   - Reports reduce URLs to their origin with `report_origin`.
   - Diagnostics log only the provider or stage, the exception type and the HTTP status (`log_discovery_error`, `error_reason`), because exception text can contain a full URL.
+  - `core/website.py` raises aiohttp's log level to ERROR, because its warnings quote what a site sent, such as a cookie name. It must stay at module level: spawned workers do not run the CLI's setup code.
   - Tests put a `PRIVATEFIXTUREONLY` marker into the inputs and assert that it never appears in any output.
 - **Entry-point names.** Most tests load the CLI with `runpy.run_path("credentialthreat.py")` and read classes such as `ScanerCredentials` and `utils` from that module's globals. Renaming or removing an import in `credentialthreat.py` can break tests that never import it directly.
 

@@ -1,5 +1,6 @@
 import functools
 from ipaddress import IPv4Address, IPv4Network, IPv6Network, ip_address
+import logging
 import os
 import re
 import ssl
@@ -10,6 +11,10 @@ from requests.certs import where as public_ca_bundle
 import tldextract
 from yarl import URL
 
+
+# aiohttp's warnings quote what a site sent, such as a cookie name it does not accept. Every process that opens a
+# session imports this module, so the level also holds in spawned workers.
+logging.getLogger("aiohttp").setLevel(logging.ERROR)
 
 # Scope decisions and reporting use the bundled suffix list, including private suffixes.
 SUFFIXES = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)

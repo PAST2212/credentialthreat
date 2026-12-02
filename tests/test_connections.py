@@ -1,5 +1,6 @@
 """Website sessions against a real local server that answers for any number of host names."""
 
+import logging
 import socket
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -10,6 +11,7 @@ from aiohttp import web
 from credentialthreat.core import website
 from credentialthreat.core.credentialsearch import ScanerCredentials
 from credentialthreat.core.networksearch import ScanerNetworkResources
+from credentialthreat.core.subdomainsearch import SubdomainScanner
 
 
 class LocalSites(unittest.IsolatedAsyncioTestCase):
@@ -127,6 +129,25 @@ class CookieTests(LocalSites):
         self.answer = answer
         self.assertEqual(await self.scan(self.url("shop")), {"ok": 1})
         self.assertEqual(received, {"shop": None, "www": None})
+
+    async def test_a_cookie_name_never_reaches_the_log(self):
+        # aiohttp logs a cookie name it does not accept, and a site can put anything into the name.
+        marker = "PRIVATEFIXTUREONLY"
+        for name in (f"{marker} tenant", f"{marker}ä", f"{marker}@tenant", f"{marker},x"):
+            def answer(request):
+                headers = {"Set-Cookie": f"{name}=1; Path=/"}
+                if request.path == "/start":
+                    return web.Response(status=302, headers={"Location": "/", **headers})
+                return web.Response(text="x", headers=headers)
+
+            self.answer = answer
+            with self.subTest(name=name), self.assertLogs(level="INFO") as logs:
+                logging.getLogger().info("a log line, so that assertLogs accepts a silent scan")
+                await self.scan(self.url("shop"), self.url("shop") + "start")
+                async with SubdomainScanner() as discovery:
+                    async with (await discovery.session).get(self.url("shop")) as response:
+                        await response.read()
+                self.assertNotIn(marker, str(logs.output))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 import time
-import http.cookies
 import multiprocessing
 import logging
 import asyncio
@@ -170,8 +169,6 @@ def _run_scan(killer):
         # called directly inside the if __name__ == "__main__": block, because that block is specially recognized as the entry point for the parent process.
         # Calling freeze_support() inside a function may not work as expected, because the frozen child process might not reach that function before it needs to initialize.
         multiprocessing.freeze_support()
-
-        http.cookies._is_legal_key = lambda _: True
 
         logging.info("Configured domains: %d", len(domains))
 
