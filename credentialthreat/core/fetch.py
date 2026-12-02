@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 import aiohttp
+from yarl import URL
 
 from credentialthreat.core.website import DestinationBlocked, canonical_url, join_url, url_in_scope
 
@@ -41,8 +42,11 @@ MAX_HEADER_BYTES = 64 * 1024
 
 
 def website_session(connector: aiohttp.BaseConnector, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
-    """The HTTP session of a website stage, which accepts header lines up to MAX_HEADER_BYTES."""
-    return aiohttp.ClientSession(connector=connector, timeout=timeout,
+    """The HTTP session of a website stage, which accepts header lines up to MAX_HEADER_BYTES and keeps no cookies.
+
+    Cookies for a whole domain added up over the hosts a worker visited, until other hosts refused the long header.
+    """
+    return aiohttp.ClientSession(connector=connector, timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(),
                                  max_line_size=MAX_HEADER_BYTES, max_field_size=MAX_HEADER_BYTES)
 
 
@@ -213,6 +217,7 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
     outcomes = outcomes if outcomes is not None else Counter()
     sleep = sleep or asyncio.sleep
     connect_timeouts = 0
+    cookies = None  # set by this request's redirects, for sites that redirect until their cookie comes back
     for _hop in range(MAX_REDIRECTS + 1):
         attempt = 0
         while True:
@@ -225,7 +230,8 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                     if limiter is not None:
                         async with limiter:
                             pass
-                    async with session.get(url, headers=headers, allow_redirects=False) as response:
+                    async with session.get(url, headers=headers, allow_redirects=False,
+                                           cookies=cookies.filter_cookies(URL(url)) if cookies else None) as response:
                         status = response.status
                         if is_bot_challenge(status, response.headers):
                             # The challenge holds no site content, and repeating the request does not pass it.
@@ -252,6 +258,9 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                                 if target is None:
                                     outcomes["redirect skipped"] += 1
                                     return None
+                                if set_cookies := response.headers.getall("Set-Cookie", ()):
+                                    cookies = cookies or aiohttp.CookieJar()
+                                    cookies.update_cookies_from_headers(set_cookies, URL(url))
                                 url = target
                                 break
                             if body is None:

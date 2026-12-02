@@ -28,7 +28,7 @@ class LocalSites(unittest.IsolatedAsyncioTestCase):
         async def page(request):
             self.peak = max(self.peak, len(self.runner.server.connections))
             self.clients.add(request.transport.get_extra_info("peername"))
-            return web.Response(text="<p>page</p>", content_type="text/html")
+            return self.answer(request)
 
         app = web.Application()
         app.router.add_get("/{path:.*}", page)
@@ -38,6 +38,9 @@ class LocalSites(unittest.IsolatedAsyncioTestCase):
         listener = socket.create_server(("127.0.0.1", 0))
         await web.SockSite(self.runner, listener).start()
         self.port = listener.getsockname()[1]
+
+    def answer(self, request):
+        return web.Response(text="<p>page</p>", content_type="text/html")
 
     def url(self, host):
         return f"http://{host}.example.com:{self.port}/"
@@ -77,6 +80,53 @@ class IdleConnectionTests(LocalSites):
                 self.assertEqual(await connections_after("a", "b", "a", "c"), 3)  # closes b, not a
                 self.assertEqual(await connections_after("a"), 3)
                 self.assertEqual(await connections_after("b"), 4)
+
+
+class CookieTests(LocalSites):
+    async def scan(self, *urls):
+        """Outcomes of the page stage, which requests the URLs one after another."""
+        scanner = ScanerNetworkResources(window_size=1, scope=["example.com"])
+        await scanner.process_network_sources(list(urls), ["example.com"], website.SUFFIXES)
+        return dict(scanner.outcomes)
+
+    async def test_cookies_of_one_request_are_not_sent_with_the_next(self):
+        # Cookies for the whole domain added up over the hosts a worker visited. With more than 8 KB of them other
+        # hosts answered HTTP 400; a scan of 2,200 hosts lost 34 start pages and 168 of 1,800 secrets that way.
+        received = []
+
+        def answer(request):
+            received.append(request.headers.get("Cookie"))
+            return web.Response(text="x", headers={"Set-Cookie": f"session{len(received)}={'v' * 300}; Domain=example.com; Path=/"})
+
+        self.answer = answer
+        await self.scan(*[self.url(f"h{number}") for number in range(20)], self.url("h1") + "next")
+        self.assertEqual(received, [None] * 21)
+
+    async def test_a_redirect_that_checks_for_its_cookie_still_works(self):
+        # The page sets a cookie and redirects, to itself or to another host of the domain, until the cookie comes back.
+        for domain, target in (("", "shop"), ("; Domain=example.com", "www")):
+            with self.subTest(target=target):
+                def answer(request):
+                    if "visited=1" in request.headers.get("Cookie", ""):
+                        return web.Response(text="welcome")
+                    return web.Response(status=302, headers={"Location": self.url(target),
+                                                             "Set-Cookie": f"visited=1; Path=/{domain}"})
+
+                self.answer = answer
+                self.assertEqual(await self.scan(self.url("shop")), {"ok": 1})
+
+    async def test_a_redirect_passes_a_cookie_only_to_the_hosts_it_is_meant_for(self):
+        received = {}
+
+        def answer(request):
+            received[request.host.split(".")[0]] = request.headers.get("Cookie")
+            if request.host.startswith("shop"):
+                return web.Response(status=302, headers={"Location": self.url("www"), "Set-Cookie": "private=1; Path=/"})
+            return web.Response(text="x")
+
+        self.answer = answer
+        self.assertEqual(await self.scan(self.url("shop")), {"ok": 1})
+        self.assertEqual(received, {"shop": None, "www": None})
 
 
 if __name__ == "__main__":
