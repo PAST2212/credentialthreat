@@ -3,13 +3,14 @@ v 2.2 (03.12.2026)
 - EC and OpenSSH private keys are now found
 - private keys stored as a JSON or JavaScript string (line breaks written as \n or \r\n) are now found, such as in Google Cloud key files
 - private keys in JSON written by PHP are now found (PHP writes / as \/)
-- JSON that is stored as text inside a script, with escaped quotes, is now searched; private keys in it are found too
+- JSON that is stored as text inside a script, with quotes written as \" or \', is now searched; private keys in it are found too
 - scripts, other resources and links located through <base href> are now found
 - script addresses with a space at the end and addresses with // in the path are now requested as they are meant
 - files sent with Brotli compression are now read
 - UTF-16 files are now read when they start with a byte order mark or the server names the encoding
 - if a page or file is cut off before its announced length, the part that arrived is now searched
 - addresses longer than 8,190 characters are ignored, because common web servers refuse them
+- this closes all gaps listed below for v 2.1
 
 v 2.1 (02.12.2026)
 - Python 3.12 or later is required; the packages also install on 3.13 to 3.15, but the tests ran only on 3.12
