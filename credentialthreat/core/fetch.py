@@ -252,8 +252,21 @@ async def _read_body(response, url: str, max_bytes: int, content_type: str) -> _
     return body
 
 
+def _drop_tracebacks(exc: BaseException | None) -> None:
+    """Remove the traceback of an error and of each error behind it.
+
+    The part and aiohttp keep errors. Each traceback leads to the variables of the request and of its caller, such as
+    the page text, so all of them would stay in memory until the next garbage collection.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
+
+
 def _longer(part: _Body | None, body: _Body) -> _Body:
-    """The longer of two parts. The other one is emptied, because the stored error still refers to it."""
+    """The longer of two parts. The other one is emptied, because a waiting request may still refer to it."""
     if part is None:
         return body
     longer, shorter = (body, part) if len(body.data) > len(part.data) else (part, body)
@@ -355,9 +368,10 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                             return body.page()
             except HostGivenUp:
                 return incomplete("host given up")
-            except aiohttp.ConnectionTimeoutError:
+            except aiohttp.ConnectionTimeoutError as exc:
                 # A host that did not accept a connection rarely does on a second try. But when CPU-bound
                 # work blocks the event loop past sock_connect, a connection that succeeded ends the same way.
+                _drop_tracebacks(exc)
                 connect_timeouts += 1
                 if pacer is not None:
                     pacer.failed(host)
@@ -365,19 +379,18 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                     return incomplete("connect timeout")
                 attempt -= 1  # the retry does not use up the attempts for 429/503 and read timeouts
             except (asyncio.TimeoutError, aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError) as exc:
-                # aiohttp and the part keep this error. Its traceback would keep every variable of this request and
-                # of its caller, such as the page text, until the next garbage collection.
-                exc.__traceback__ = None
+                _drop_tracebacks(exc)
                 if pacer is not None and not answered:
                     pacer.failed(host)
                 if attempt >= MAX_ATTEMPTS:
                     return incomplete("timeout" if isinstance(exc, asyncio.TimeoutError) else "connection")
                 wait = 2.0 ** attempt
             except (aiohttp.ClientConnectionError, aiohttp.InvalidURL) as exc:
-                exc.__traceback__ = None  # as above
+                _drop_tracebacks(exc)
                 return incomplete(connection_failure(exc))
-            except aiohttp.ClientResponseError:
+            except aiohttp.ClientResponseError as exc:
                 # The answer could not be parsed as HTTP, for example binary data from a push or VPN endpoint on 443.
+                _drop_tracebacks(exc)
                 return incomplete("invalid response")
             except Exception as exc:
                 logger.error("Website request failed (%s)", type(exc).__name__)
