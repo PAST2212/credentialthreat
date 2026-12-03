@@ -88,15 +88,17 @@ class ScanerNetworkResources:
             logger.error("URL normalization failed (%s)", type(e).__name__)
             return url
 
-    def document_base(self, url: str, tags: list[Tag]) -> str:
+    def document_base(self, url: str, tags: list[Tag], scope) -> str:
         """The URL that the page's relative references resolve against.
 
         As in a browser, only the first <base> with an href counts, wherever it stands in the page. When it holds no
-        web address, the page's own URL counts and a later <base> does not.
+        web address in the scope, the page's own URL counts and a later <base> does not. A copy of a site, such as a
+        staging host, can name the live site as its base; its own links and files would be lost.
         """
         for tag in tags:
             if tag.name == "base" and "href" in tag.attrs:
-                return canonical_url(join_url(url, self._clean_url(tag.attrs["href"]))) or url
+                base_url = canonical_url(join_url(url, self._clean_url(tag.attrs["href"])))
+                return base_url if base_url and url_in_scope(base_url, scope) else url
         return url
 
     def _extract_url(self, element: Tag, attr: str, base_url: str, domains_input: list[str],
@@ -119,7 +121,7 @@ class ScanerNetworkResources:
     def page_references(self, url: str, tags: list[Tag], domains_input) -> list[ScrapNetworkUrls]:
         """Resources a fetched page references."""
         results = []
-        base_url = self.document_base(url, tags)
+        base_url = self.document_base(url, tags, domains_input)
         for tag in tags:
             if tag.name in ("a", "base") or (tag.name == "link" and is_translation(tag)):
                 continue

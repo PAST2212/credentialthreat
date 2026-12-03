@@ -63,7 +63,7 @@ class ScanerInternalLinks:
                 # In this order a failure in a later step keeps what the earlier ones found.
                 self.candidates.extend(self.page_scanner.page_candidates(page))
                 tags = self.page_scanner.parse(page)
-                base_url = self.page_scanner.document_base(page.url, tags)
+                base_url = self.page_scanner.document_base(page.url, tags, self.scope)
                 for tag in tags:
                     if tag.name == "a" and (href := tag.attrs.get("href")):
                         if processed_link := self._process_link(href, base_url):
