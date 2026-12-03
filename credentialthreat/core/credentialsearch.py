@@ -37,8 +37,10 @@ def fold_case(text: str) -> str:
 
 
 KEY_LENGTH = 100  # characters before the field name in which a quoted key must start
-# The question mark of a choice and the space after it. Code kept as text writes a line break or tab as \n, \r or \t.
-CHOICE = re.compile(r"\?(?:\s++|\\++[nrt])*+\Z")
+# The question mark of a choice and the space after it.
+CHOICE = re.compile(r"\?\s*+\Z")
+# The same in code kept as text, which writes a line break or tab as \n, \r or \t and a quote with a backslash.
+TEXT_CHOICE = re.compile(r"\?(?:\s++|\\++[nrt])*+\Z")
 
 
 def is_key(match: re.Match, text: str) -> bool:
@@ -54,7 +56,8 @@ def is_key(match: re.Match, text: str) -> bool:
     # A quote with one more backslash before it is another spelling, so look further back.
     while (start := text.rfind(quote, earliest, start)) > 0 and text[start - 1] == "\\":
         pass
-    return start >= 0 and not CHOICE.search(text[max(0, start - KEY_LENGTH):start])
+    choice = TEXT_CHOICE if quote.startswith("\\") else CHOICE
+    return start >= 0 and not choice.search(text[max(0, start - KEY_LENGTH):start])
 
 
 def script_imports(page: Page, scope) -> list[str]:
