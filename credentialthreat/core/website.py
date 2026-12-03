@@ -148,8 +148,8 @@ def is_binary_url(value: str) -> bool:
 # The characters a browser strips from both ends of an address: U+0000 to U+0020.
 URL_PADDING = "".join(map(chr, range(0x21)))
 
-# nginx and Apache refuse longer request lines. A hostile page could otherwise make one address block a worker or
-# fill its memory.
+# The most characters a reference may have, both as written and percent-encoded. nginx and Apache refuse longer
+# request lines. A hostile page could otherwise make one address block a worker or fill its memory.
 MAX_REFERENCE_LENGTH = 8190
 
 
@@ -160,10 +160,12 @@ def join_url(base_url: str, reference: str) -> str:
     Unlike `urljoin`, it keeps empty path parts: `js//x.js` does not become `js/x.js`.
     """
     reference = reference.strip(URL_PADDING)
-    if len(reference) > MAX_REFERENCE_LENGTH:
+    if len(reference) > MAX_REFERENCE_LENGTH:  # before URL, which takes long to encode a long reference
         return ""
     try:
         base, target = URL(base_url), URL(reference)
+        if len(str(target)) > MAX_REFERENCE_LENGTH:
+            return ""
         if target.raw_path and not target.raw_path.startswith("/"):
             # yarl decodes the base path before it joins, unless that path ends in "/". A decoded %2F, %3F or %23
             # would change the address.
