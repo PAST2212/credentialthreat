@@ -39,13 +39,13 @@ class ScanerInternalLinks:
                                 pacer=self.pacer, outcomes=self.outcomes)
 
     @staticmethod
-    def _process_link(link: str, page_url: str) -> Union[str, None]:
-        """Resolve an href against the page it appeared on; only fetchable, non-binary pages remain."""
+    def _process_link(link: str, base_url: str) -> Union[str, None]:
+        """Resolve an href against its page's base address; only fetchable, non-binary pages remain."""
         try:
             link = unescape(link.strip())
             if not link:
                 return None
-            url = canonical_url(join_url(page_url, link))
+            url = canonical_url(join_url(base_url, link))
         except (AttributeError, ValueError):  # unescape refuses a character number of more than 4,300 digits
             return None
         if url is None or is_binary_url(url):
@@ -63,9 +63,10 @@ class ScanerInternalLinks:
                 # In this order a failure in a later step keeps what the earlier ones found.
                 self.candidates.extend(self.page_scanner.page_candidates(page))
                 tags = self.page_scanner.parse(page)
+                base_url = self.page_scanner.document_base(page.url, tags, self.scope)
                 for tag in tags:
                     if tag.name == "a" and (href := tag.attrs.get("href")):
-                        if processed_link := self._process_link(href, page.url):
+                        if processed_link := self._process_link(href, base_url):
                             results.add(processed_link)
                 self.resources.extend(self.page_scanner.page_references(page.url, tags, self.scope))
         except Exception as e:

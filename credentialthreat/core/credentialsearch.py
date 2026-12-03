@@ -37,18 +37,27 @@ def fold_case(text: str) -> str:
 
 
 KEY_LENGTH = 100  # characters before the field name in which a quoted key must start
+# The question mark of a choice and the space after it.
+CHOICE = re.compile(r"\?\s*+\Z")
+# The same in code kept as text, which writes a line break or tab as \n, \r or \t and a quote with a backslash.
+TEXT_CHOICE = re.compile(r"\?(?:\s++|\\++[nrt])*+\Z")
 
 
 def is_key(match: re.Match, text: str) -> bool:
     """Whether a quoted field name that the assignment rule matched is a key, as in {"api_key": "..."}.
 
     It is not when the opening quote is missing, or in a choice such as valid ? "certificate" : "thumbprint".
+    The opening quote has as many backslashes before it as the closing one.
     """
     quote = match["key_quote"]
     if quote is None:
         return True
-    start = text.rfind(quote, max(0, match.start() - KEY_LENGTH), match.start())
-    return start >= 0 and not text[max(0, start - KEY_LENGTH):start].rstrip().endswith("?")
+    earliest, start = max(0, match.start() - KEY_LENGTH), match.start()
+    # A quote with one more backslash before it is another spelling, so look further back.
+    while (start := text.rfind(quote, earliest, start)) > 0 and text[start - 1] == "\\":
+        pass
+    choice = TEXT_CHOICE if quote.startswith("\\") else CHOICE
+    return start >= 0 and not choice.search(text[max(0, start - KEY_LENGTH):start])
 
 
 def script_imports(page: Page, scope) -> list[str]:
@@ -120,10 +129,12 @@ class ScanerCredentials:
         assignment = (
             # Rest of the key name and separators. No comma: it would run into the next property's value.
             r")[a-z0-9_ .\-]{0,25}" +
-            # The end of a quoted key (JSON, JavaScript objects; is_key looks for its start) or an operator
-            r"(?:(?P<key_quote>['\"])\s*:|=|>|:=|\|\|:|<=|=>|:|->|\+=|\-=|\*=|\/=|%=|\^=|&=|\|=|==|\+=|<<=|>>=|=>|\?=|\?\?=)" +
+            # The end of a quoted key (JSON, JavaScript objects; is_key looks for its start) or an operator.
+            # In JSON that a script keeps as text, each quote has a backslash before it, or three or seven when
+            # that text is stored inside another text once or twice more.
+            r"(?:(?P<key_quote>\\{0,7}+['\"])\s*:|=|>|:=|\|\|:|<=|=>|:|->|\+=|\-=|\*=|\/=|%=|\^=|&=|\|=|==|\+=|<<=|>>=|=>|\?=|\?\?=)" +
             r"\s*" +  # Optional whitespace
-            r"(?P<quote>['\"])" +
+            r"(?P<quote>\\{0,7}+['\"])" +  # The value ends with the same quote, backslashes included
             # Fetch API option credentials: "same-origin" and CORS mode "use-credentials", not secrets
             r"(?!(?:same-origin|use-credentials)(?P=quote))" +
             r"(?P<value>[0-9a-zA-Z\-_=+/]{8,128})(?P=quote)"
@@ -135,6 +146,11 @@ class ScanerCredentials:
         # blocks the worker's event loop); case-sensitive, it skips positions by their first letter.
         self._assignment = re.compile(r"(?P<label>" + base_pattern.lower() + assignment, re.MULTILINE)
 
+        # A Windows line break inside a string: \r\n, \\r\\n and so on, with equally many backslashes in both halves.
+        # One alternative per number instead of a group and a reference to it: Python 3.12 raises a SystemError for
+        # some groups inside a possessive repetition, such as (?:(x)|y|z)*+ on xyz.
+        windows_line_breaks = "|".join(rf"\\{{{count}}}r\\{{{count}}}n" for count in range(1, 9))
+
         # Add additional specific patterns for special cases
         self.additional_patterns = {
             # A JWS or JWE header always names its algorithm. Depending on its byte offset modulo 3, the key "alg":
@@ -144,10 +160,12 @@ class ScanerCredentials:
             # position of a long base64 run.
             'jwt': r'eyJ(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*',
             # A JSON or JavaScript string writes a line break as \n or \r\n, and PHP's json_encode writes / as \/.
-            # No other backslash is accepted.
+            # When that string is stored inside another one, each of them has more backslashes: up to eight before
+            # n and r, up to seven before /. No other backslash is accepted.
             # The repetitions are possessive (++): with plain ones an unfinished key takes exponential time.
             'private_key': (r'-----BEGIN (?P<kind>(?:(?:RSA|EC|OPENSSH) )?PRIVATE KEY)-----'
-                            r'(?:[A-Za-z0-9\s/+=]++|(?:\\r)?\\n|\\/)++-----END (?P=kind)-----'),
+                            r'(?:[A-Za-z0-9\s/+=]++|\\{1,8}+n|\\{1,7}+/|' + windows_line_breaks + r')++'
+                            r'-----END (?P=kind)-----'),
             # Not the key ID of a presigned S3 URL, plain or URL-encoded: such a URL is made to be handed out.
             'aws_keys': r'(?<!X-Amz-Credential=)(?<!X-Amz-Credential%3D)(?<!X-Amz-Credential%3d)AKIA[0-9A-Z]{16}'
         }

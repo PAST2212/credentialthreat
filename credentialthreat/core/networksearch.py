@@ -15,8 +15,8 @@ from credentialthreat.core.credentialsearch import ScanerCredentials, script_imp
 from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
 from credentialthreat.core.markup import Tag, find_tags
-from credentialthreat.core.website import (PublicDestinationConnector, canonical_url, module_imports, report_origin,
-                                           resolve_reference, url_in_scope)
+from credentialthreat.core.website import (URL_PADDING, PublicDestinationConnector, canonical_url, join_url,
+                                           module_imports, report_origin, resolve_reference, url_in_scope)
 
 
 logger = logging.getLogger(__name__)
@@ -52,15 +52,16 @@ class ScanerNetworkResources:
 
     @staticmethod
     def parse(page: Page) -> list[Tag]:
-        """The page's tags that can reference a page or a resource."""
+        """The page's tags that can reference a page or a resource, and its <base> tags."""
         markup = page.text
         # WordPress JSON API responses embed HTML with escaped URLs; re-serializing unescapes them.
         if 'application/json' in page.content_type:
             try:
                 markup = f"<html><body>{json.dumps(json.loads(markup))}</body></html>"
             except json.JSONDecodeError:
-                pass
-        return find_tags(markup, ("a", "script", "link", "iframe", "frame", "embed", "object"))
+                # Typically the answer was cut off. PHP writes / as \/, and <\/script> would not end a script.
+                markup = markup.replace("\\/", "/")
+        return find_tags(markup, ("a", "base", "script", "link", "iframe", "frame", "embed", "object"))
 
     async def _get_request(self, url: str, header, session: aiohttp.ClientSession) -> Union[None, Page]:
         """The page as read (final URL, status, text, content type), or None when it could not be read."""
@@ -71,27 +72,43 @@ class ScanerNetworkResources:
 
     @staticmethod
     def _clean_url(url: str) -> str:
-        """ handle double-escaped URLs with backslashes """
+        """The address without escaping backslashes, and without blanks and quotes around it.
+
+        Slashes stay as they are, because a server can tell `//` in a path from `/`.
+        """
         try:
-            # Remove JSON escaping
-            url = url.replace('\\"', '"').replace('\\/', '/')
+            url = url.replace('\\"', '"')
 
-            # Remove unnecessary escaping
-            url = re.sub(r'\\+', '/', url)
+            # A run of backslashes escapes the slash after it. Without a slash after it, the run stands for one slash.
+            # One pattern covers both cases: one that requires the slash would try a long run from every position.
+            url = re.sub(r'\\++/?+', '/', url)
 
-            # Fix double slashes inside the path; keep the scheme separator and protocol-relative '//host'
-            url = re.sub(r'(?<=[^:/])/{2,}', '/', url)
-
-            return url.strip('"\'')
+            # Blanks and quotes together, because a blank can follow a quote
+            return url.strip(URL_PADDING + '"\'')
         except Exception as e:
             logger.error("URL normalization failed (%s)", type(e).__name__)
             return url
 
-    def _extract_url(self, element: Tag, attr: str, base_url: str, domains_input: list[str], tld_extract: tldextract.tldextract.TLDExtract) -> list[ScrapNetworkUrls]:
+    def document_base(self, url: str, tags: list[Tag], scope) -> str:
+        """The URL that the page's relative references resolve against.
+
+        As in a browser, only the first <base> with an href counts, wherever it stands in the page. When it holds no
+        web address in the scope, the page's own URL counts and a later <base> does not. A copy of a site, such as a
+        staging host, can name the live site as its base; its own links and files would be lost.
+        """
+        for tag in tags:
+            if tag.name == "base" and "href" in tag.attrs:
+                base_url = canonical_url(join_url(url, self._clean_url(tag.attrs["href"])))
+                return base_url if base_url and url_in_scope(base_url, scope) else url
+        return url
+
+    def _extract_url(self, element: Tag, attr: str, base_url: str, domains_input: list[str],
+                     tld_extract: tldextract.tldextract.TLDExtract, origin_url: str | None = None) -> list[ScrapNetworkUrls]:
+        """The resource in one attribute, credited to `origin_url` (the page) when `base_url` is another address."""
         results = []
         if url := element.attrs.get(attr):
             if full_url := resolve_reference(base_url, self._clean_url(url), domains_input):
-                results.append(ScrapNetworkUrls(base_url, full_url))
+                results.append(ScrapNetworkUrls(origin_url or base_url, full_url))
         return results
 
     def page_candidates(self, page: Page) -> list[tuple]:
@@ -105,11 +122,12 @@ class ScanerNetworkResources:
     def page_references(self, url: str, tags: list[Tag], domains_input) -> list[ScrapNetworkUrls]:
         """Resources a fetched page references."""
         results = []
+        base_url = self.document_base(url, tags, domains_input)
         for tag in tags:
-            if tag.name == "a" or (tag.name == "link" and is_translation(tag)):
+            if tag.name in ("a", "base") or (tag.name == "link" and is_translation(tag)):
                 continue
             for attr in ('src', 'data-src') if tag.name == "script" else ('href', 'src', 'data', 'data-src'):
-                results.extend(self._extract_url(tag, attr, url, domains_input, None))
+                results.extend(self._extract_url(tag, attr, base_url, domains_input, None, url))
 
             if tag.name == "script" and "src" not in tag.attrs and (script_text := tag.text):  # inline script
                 # ES module imports, then the script loaders whose argument is a plain URL
@@ -119,7 +137,7 @@ class ScanerNetworkResources:
                                 r'loadScript\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)'):
                     references.extend(match.group(1) for match in re.finditer(pattern, script_text))
                 for reference in references:
-                    if imported_url := resolve_reference(url, reference, domains_input):
+                    if imported_url := resolve_reference(base_url, reference, domains_input):
                         results.append(ScrapNetworkUrls(url, imported_url))
         return results
 

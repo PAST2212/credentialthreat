@@ -4,7 +4,6 @@ import logging
 import os
 import re
 import ssl
-from urllib.parse import urljoin
 
 import aiohttp
 from requests.certs import where as public_ca_bundle
@@ -133,7 +132,7 @@ def canonical_url(value: str) -> str | None:
             return None
         return str(URL.build(scheme=url.scheme, host=host, port=url.explicit_port if not url.is_default_port() else None,
                              path=url.raw_path or "/", query_string=url.raw_query_string, encoded=True))
-    except (ValueError, UnicodeError, TypeError):
+    except (ValueError, UnicodeError, TypeError, IndexError):  # IndexError: as in join_url
         return None
 
 
@@ -146,11 +145,33 @@ def is_binary_url(value: str) -> bool:
     return "." in name and name.rsplit(".", 1)[-1].lower() in BINARY_EXTENSIONS
 
 
+# The characters a browser strips from both ends of an address: U+0000 to U+0020.
+URL_PADDING = "".join(map(chr, range(0x21)))
+
+# The most characters a reference may have, both as written and percent-encoded. nginx and Apache refuse longer
+# request lines. A hostile page could otherwise make one address block a worker or fill its memory.
+MAX_REFERENCE_LENGTH = 8190
+
+
 def join_url(base_url: str, reference: str) -> str:
-    """`urljoin`, with an empty result instead of a ValueError for a reference that is no URL, such as `//[cdn]/x.js`."""
+    """The absolute address of a reference, or an empty string for one that is no URL, such as `//[cdn]/x.js`, or is
+    longer than servers accept.
+
+    Unlike `urljoin`, it keeps empty path parts: `js//x.js` does not become `js/x.js`.
+    """
+    reference = reference.strip(URL_PADDING)
+    if len(reference) > MAX_REFERENCE_LENGTH:  # before URL, which takes long to encode a long reference
+        return ""
     try:
-        return urljoin(base_url, reference)
-    except ValueError:
+        base, target = URL(base_url), URL(reference)
+        if len(str(target)) > MAX_REFERENCE_LENGTH:
+            return ""
+        if target.raw_path and not target.raw_path.startswith("/"):
+            # yarl decodes the base path before it joins, unless that path ends in "/". A decoded %2F, %3F or %23
+            # would change the address.
+            base = base.with_path(base.raw_path.rpartition("/")[0] + "/", encoded=True)
+        return str(base.join(target))
+    except (ValueError, IndexError):  # IndexError: yarl's answer to empty brackets for a host, as in `//[]@/x.js`
         return ""
 
 
