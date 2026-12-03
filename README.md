@@ -33,8 +33,6 @@ Reports identify origins by scheme, host and port. Paths, URL credentials, queri
 
 A match can be a public identifier or a documentation example. Assess it against the owner's source and deployment records before treating it as an incident.
 
-Run `python tests/measure_rules.py` to reproduce per-rule precision, recall and error locations on the labeled synthetic HTML corpus. [Benchmark results and labeling criteria](reports/website-scan-review/README.md#offline-precision-and-recall)
-
 ## Installation
 
 Use Python 3.12 or later.
@@ -86,8 +84,7 @@ Run `python credentialthreat.py coverage example.com otto.de amazon.com` to repo
 
 CSV goes to standard output. Quotas and time bounds go to standard error, so append `> coverage.csv` to save just the observations. Each row records the UTC time, sample, domain, provider, status, count, whether it is exact or a lower bound, and any error or skip reason. `empty` is a confirmed zero. `errors` marks a failed attempt and `skipped` an unsent query. Either makes the command exit with code 1. Repetition measures short-term availability and stability of reported counts.
 
-The three-domain verification received 250 valid data responses during one UTC quota hour. [Live measurement and offline tests](reports/osint-coverage/README.md)
-
+The three-domain verification received 250 valid data responses during one UTC quota hour.
 ### Website scanner
 
 Copy `credentialthreat/data/input/domains.example.txt` to `domains.txt` in the same directory. Enter one authorized DNS hostname per line. Each entry includes that host and its descendants. For example, `docs.example.com` excludes `example.com` and `shop.example.com`. The CLI rejects wildcard entries, public suffixes and URL-shaped entries. Git ignores the editable file.
@@ -102,8 +99,7 @@ The scanner fetches each page once. Link discovery reads each host's start page 
 
 `--limit` caps two lists separately: the linked pages that link discovery found, and the other resources sent to the credential stage, imported modules included. Start pages are scanned during link discovery and count against neither cap. Pages never count against the resource cap, because they are not fetched again. A scan therefore requests one start page per host and at most twice the limit, plus redirect hops and retries.
 
-After each website stage the CLI prints how many requests returned content and why the others were skipped, for example `Credential scan requests: ok=4, skipped=5 (HTTP 429=5)`. Error pages that were still scanned are counted apart from `ok`, for example `Network resource scan requests: ok=148, error status=22 (HTTP 403=17, HTTP 404=5), skipped=456 (bot challenge=456)`. The line is a warning when anything was skipped or answered with an error status. A URL limit keeps the same URLs on every run because candidates are sorted before prioritization, resources by their own URL. A resource that several pages reference is reported with the same page origin on every run. [Throughput and coverage measurements](reports/scan-throughput/README.md) · [Scans of two production sites](reports/real-site-scans/README.md) · [Scans with more than 100,000 requests](reports/large-scans/README.md) · [Release check with planted matches](reports/release-check/README.md)
-
+After each website stage the CLI prints how many requests returned content and why the others were skipped, for example `Credential scan requests: ok=4, skipped=5 (HTTP 429=5)`. Error pages that were still scanned are counted apart from `ok`, for example `Network resource scan requests: ok=148, error status=22 (HTTP 403=17, HTTP 404=5), skipped=456 (bot challenge=456)`. The line is a warning when anything was skipped or answered with an error status. A URL limit keeps the same URLs on every run because candidates are sorted before prioritization, resources by their own URL. A resource that several pages reference is reported with the same page origin on every run.
 The CLI shows the published request limits before discovery and in `python credentialthreat.py --help`. The sources for crt.sh and RapidDNS were checked on 19 November 2026, the source for AnubisDB on 21 November 2026 and the source for AlienVault OTX on 22 November 2026.
 
 | Discovery service | Requests per minute | Requests per hour | Requests per day | Source |
@@ -117,16 +113,14 @@ The CLI shows the published request limits before discovery and in `python crede
 
 The CLI queries crt.sh, RapidDNS and AnubisDB for host names and AlienVault OTX for page URLs for each configured domain, then collects internal links from the in-scope hosts. It reports query counts for each provider. `hits` means at least one in-scope result, `empty` means the provider confirmed zero records, and `filtered` means it returned records but none qualified. `errors` includes DNS failures, timeouts, HTTP errors and unrecognized responses, even with HTTP 200. For a domain with many certificates crt.sh can take more than a minute to answer, and it ends a query itself with HTTP 504 after 120 seconds. The CLI therefore waits up to 150 seconds for crt.sh and 30 seconds for RapidDNS and AnubisDB. A query that fails with an HTTP 5xx status is repeated once, after 15 seconds for crt.sh and 5 seconds for RapidDNS and AnubisDB. If any query fails, the CLI writes the available results and exits with code 1. Without an account RapidDNS lists 100 records and states the full total. The summary then adds a warning such as `partial=1 (100 of 10970 records)`, and the CLI repeats it after writing the report. The exit code does not change, because the cap applies to every large domain. A completed scan with only confirmed empty responses exits with code 0.
 
-AnubisDB stores subdomains that recon tools submit to it. The scanner only reads from it and never submits the names it discovers. On a domain where crt.sh and RapidDNS found 1,539 hosts, AnubisDB added 1,903, and link discovery read 107 more start pages than the 71 from the other two sources. [Evaluation of keyless discovery sources](reports/discovery-sources/README.md)
-
+AnubisDB stores subdomains that recon tools submit to it. The scanner only reads from it and never submits the names it discovers. On a domain where crt.sh and RapidDNS found 1,539 hosts, AnubisDB added 1,903, and link discovery read 107 more start pages than the 71 from the other two sources.
 AlienVault OTX lists URLs it has seen under a domain. Link discovery finds only pages that a start page links to, so these URLs go straight to the page stage, where `--limit` applies. On a large retailer, 146 of 200 OTX URLs that the crawl had never requested were readable pages. OTX answers this list without an API key but publishes no limit for it, and deep pages are slow, so the scanner reads at most four pages of 500 URLs per domain, one second apart. If a later page fails, the URLs already read are kept and the summary reports the answer as partial, for example `partial=1 (2000 of 40565 records)`.
 
 If the operating system ends a worker process, for example because memory runs out, the scan stops with exit code 1 instead of waiting for that worker forever.
 
 A scan that ends early still reports what it has found. This covers a cancelled scan (Ctrl+C or SIGTERM), a stage that fails and a killed worker. The log then says `The scan ended early`, and the exit code is 1. The report does not cover the part that was not scanned. If the main process itself is killed, or its window is closed, nothing is reported.
 
-When no eligible pages or resources remain, the CLI writes the report immediately and skips the remaining worker pools. In a Linux benchmark with two workers, this saved 5.50 MiB of proportional memory in the empty final stage. [Benchmark setup and timing](reports/empty-stage/README.md)
-
+When no eligible pages or resources remain, the CLI writes the report immediately and skips the remaining worker pools. In a Linux benchmark with two workers, this saved 5.50 MiB of proportional memory in the empty final stage.
 Website and discovery connections require public unicast addresses. If DNS returns a private or otherwise excluded address, the scanner skips the whole answer, even when it also contains a public address. This excludes internal-only sites and applies to cached answers and IP literals. Domain parsing uses the bundled public suffix list, including private suffixes.
 
 ## Changelog
