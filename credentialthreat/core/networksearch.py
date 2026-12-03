@@ -59,7 +59,8 @@ class ScanerNetworkResources:
             try:
                 markup = f"<html><body>{json.dumps(json.loads(markup))}</body></html>"
             except json.JSONDecodeError:
-                pass
+                # Typically the answer was cut off. PHP writes / as \/, and <\/script> would not end a script.
+                markup = markup.replace("\\/", "/")
         return find_tags(markup, ("a", "base", "script", "link", "iframe", "frame", "embed", "object"))
 
     async def _get_request(self, url: str, header, session: aiohttp.ClientSession) -> Union[None, Page]:
