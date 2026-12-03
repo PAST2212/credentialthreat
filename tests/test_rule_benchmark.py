@@ -24,6 +24,8 @@ class BenchmarkTests(unittest.IsolatedAsyncioTestCase):
             "json-config": ["api_key"],
             "pem-crossed-a": [], "pem-crossed-b": [],
             "pem-panel": ["private_key"], "pem-rsa": ["private_key"],
+            "pem-ec": ["private_key"], "pem-openssh": ["private_key"],
+            "pem-crossed-ec": [], "pem-crossed-openssh": [], "pem-ec-public": [],
         }
         pages = {page.name: page for page in PAGES}
         scanner = Scanner()

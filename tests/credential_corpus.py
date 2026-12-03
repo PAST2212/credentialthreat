@@ -45,6 +45,8 @@ VALUE = "FIXTUREONLY123"
 JWT = "eyJhbGciOiJGSVhUVVJFIn0.eyJ0ZXN0Ijp0cnVlfQ.RklYVFVSRQ"
 PEM = "-----BEGIN PRIVATE KEY-----\nRklYVFVSRQ==\n-----END PRIVATE KEY-----"
 RSA = PEM.replace("PRIVATE KEY", "RSA PRIVATE KEY")
+EC = PEM.replace("PRIVATE KEY", "EC PRIVATE KEY")
+OPENSSH = PEM.replace("PRIVATE KEY", "OPENSSH PRIVATE KEY")
 ID = "AKIA" + "TEST" * 4
 
 PAGES = (
@@ -81,6 +83,11 @@ PAGES = (
     page("pem-crossed-a", '<pre>', RSA.replace("END RSA PRIVATE", "END PRIVATE"), '</pre>'),
     page("pem-crossed-b", '<pre>', PEM.replace("END PRIVATE", "END RSA PRIVATE"), '</pre>'),
     page("pem-unclosed", '<pre>-----BEGIN PRIVATE KEY-----\nRklYVFVSRQ==</pre>'),
+    page("pem-ec", '<pre>', Target(EC, P), '</pre>'),
+    page("pem-openssh", '<pre>', Target(OPENSSH, P), '</pre>'),
+    page("pem-crossed-ec", '<pre>', EC.replace("END EC PRIVATE", "END RSA PRIVATE"), '</pre>'),
+    page("pem-crossed-openssh", '<pre>', OPENSSH.replace("END OPENSSH PRIVATE", "END PRIVATE"), '</pre>'),
+    page("pem-ec-public", '<pre>', EC.replace("PRIVATE", "PUBLIC"), '</pre>'),
     page("id-panel", '<span>', Target(ID, K), '</span>'),
     page("id-attribute", '<div data-id="', Target(ID, K), '"></div>'),
     page("id-list", '<ul><li>', Target(ID, K), '</li><li>', Target(ID, K), '</li></ul>'),

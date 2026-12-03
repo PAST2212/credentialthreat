@@ -44,7 +44,20 @@ With these pages the corpus file has SHA-256 `29169faef32466a4f5660e40dd075b2ce3
 | Owner review | 8 / 3 / 2 | 10 / 4 / 0 | 72.7% to 71.4% | 80.0% to 100% |
 | Format recognition | 11 / 0 / 2 | 13 / 1 / 0 | 100% to 92.9% | 84.6% to 100% |
 
-The final rule added none of them. The "before" scores are those of the earlier rule on the earlier 40 pages. The other rules are unchanged. The corpus file now has SHA-256 `4e28b8239f051382d3f07af0210437527c020cc3c5f0ddaeb8c6a8e636c26ca9` with LF line endings (42 responses).
+The final rule added none of them. The "before" scores are those of the earlier rule on the earlier 40 pages. The other rules are unchanged. With these pages the corpus file has SHA-256 `4e28b8239f051382d3f07af0210437527c020cc3c5f0ddaeb8c6a8e636c26ca9` with LF line endings (42 responses).
+
+**EC and OpenSSH keys.** The private-key rule now also matches `EC PRIVATE KEY` and `OPENSSH PRIVATE KEY` blocks. Five pages were added:
+
+- `pem-ec` and `pem-openssh` each hold one key to find. The earlier rule missed both.
+- `pem-crossed-ec` and `pem-crossed-openssh` open with one key type and close with another. The rule skips them.
+- `pem-ec-public` holds an `EC PUBLIC KEY` block. The rule skips it.
+
+| Private-key rule, same 47 pages | TP / FP / FN before | After | Precision | Recall |
+| --- | --- | --- | --- | --- |
+| Owner review | 5 / 1 / 2 | 7 / 1 / 0 | 83.3% to 87.5% | 71.4% to 100% |
+| Format recognition | 6 / 0 / 2 | 8 / 0 / 0 | 100% | 75.0% to 100% |
+
+The other rules are unchanged. The corpus file now has SHA-256 `cf87973d1e0e33fbeb83ac4306bdfc5d6f485b5c81128bc6f0fc90fa4425c4e3` with LF line endings (47 responses).
 
 ## Verified defects and changes
 
