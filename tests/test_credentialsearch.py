@@ -265,6 +265,39 @@ class MatcherTests(unittest.TestCase):
         self.assertLess(min(blob_times), min(plain_times) * 2 + 0.05,
                         f"with base64 run {min(blob_times):.3f}s, without {min(plain_times):.3f}s")
 
+    def test_unfinished_private_keys_are_read_in_linear_time(self):
+        # A rule that repeats a repetition takes exponential time when the closing line is missing. The short text
+        # comes first: it already takes such a rule several seconds. No subTest, so the first failure ends the test;
+        # the long texts would never end.
+        scanner = ScanerCredentials()
+        begin, other_end = "-----BEGIN PRIVATE KEY-----", "-----END EC PRIVATE KEY-----"
+        line = "A" * 64
+        for body in ("A" * 28, "A" * 400_000, (line + r"\n") * 6_000, (line + r"\r\n") * 6_000, (line + "\n") * 6_000,
+                     r"\n" * 200_000, r"\r" * 200_000, (begin + r"\nAAAA\n") * 12_000):
+            for end in ("", other_end):
+                started = time.perf_counter()
+                self.assertEqual(scanner._findings(begin + body + end), [])
+                self.assertLess(time.perf_counter() - started, 2.0, f"{len(body)} characters, {body[:8]}..., {end}")
+
+    def test_long_private_key_is_read_without_remembering_every_character(self):
+        # A rule that repeats a choice between two alternatives remembers each repetition in case it must go back:
+        # 1.8 GB for a response of 10 MB, in every worker. The limit is far above the copies of the text itself.
+        import tracemalloc
+
+        scanner = ScanerCredentials()
+        begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+        for body in (("A" * 64 + r"\n") * 8_000, "A" * 500_000):
+            with self.subTest(length=len(body)):
+                text = begin + body + end
+                tracemalloc.start()
+                try:
+                    findings = scanner._findings(text)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertEqual(findings, [("private_key", "[REDACTED]")])
+                self.assertLess(peak, 10_000_000)
+
     def test_assignment_rule_does_not_scan_text_case_insensitively(self):
         # Case-insensitive matching of the field-name alternation costs about 1.5 s per MB of script
         # and blocks the worker's event loop meanwhile. Compare on this machine, not against a fixed time.

@@ -47,6 +47,10 @@ PEM = "-----BEGIN PRIVATE KEY-----\nRklYVFVSRQ==\n-----END PRIVATE KEY-----"
 RSA = PEM.replace("PRIVATE KEY", "RSA PRIVATE KEY")
 EC = PEM.replace("PRIVATE KEY", "EC PRIVATE KEY")
 OPENSSH = PEM.replace("PRIVATE KEY", "OPENSSH PRIVATE KEY")
+# As in a JSON or JavaScript string: each line break is written as a backslash and the letter n.
+JSON_PEM = PEM.replace("\n", r"\n")
+JSON_EC = EC.replace("\n", r"\n")
+JS_RSA_CRLF = RSA.replace("\n", r"\r\n")
 ID = "AKIA" + "TEST" * 4
 
 PAGES = (
@@ -88,6 +92,16 @@ PAGES = (
     page("pem-crossed-ec", '<pre>', EC.replace("END EC PRIVATE", "END RSA PRIVATE"), '</pre>'),
     page("pem-crossed-openssh", '<pre>', OPENSSH.replace("END OPENSSH PRIVATE", "END PRIVATE"), '</pre>'),
     page("pem-ec-public", '<pre>', EC.replace("PRIVATE", "PUBLIC"), '</pre>'),
+    page("pem-json", '<script type="application/json">{"private_key":"', Target(JSON_PEM, P), r'\n"}</script>'),
+    page("pem-json-ec", '<script type="application/json">{"private_key":"', Target(JSON_EC, P), r'\n"}</script>'),
+    page("pem-js-crlf", "<script>const fixture = '", Target(JS_RSA_CRLF, P), "';</script>"),
+    page("pem-json-crossed", '<script type="application/json">{"private_key":"',
+         JSON_EC.replace("END EC PRIVATE", "END RSA PRIVATE"), r'\n"}</script>'),
+    page("pem-json-public", '<script type="application/json">{"public_key":"',
+         JSON_PEM.replace("PRIVATE", "PUBLIC"), r'\n"}</script>'),
+    # Code that handles keys but holds none: a search pattern and a template.
+    page("pem-js-regex", r'<script>const empty = /-----BEGIN PRIVATE KEY-----\s+-----END PRIVATE KEY-----/;</script>'),
+    page("pem-js-template", r'<script>const text = `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;</script>'),
     page("id-panel", '<span>', Target(ID, K), '</span>'),
     page("id-attribute", '<div data-id="', Target(ID, K), '"></div>'),
     page("id-list", '<ul><li>', Target(ID, K), '</li><li>', Target(ID, K), '</li></ul>'),

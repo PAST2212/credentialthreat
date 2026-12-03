@@ -57,7 +57,23 @@ The final rule added none of them. The "before" scores are those of the earlier 
 | Owner review | 5 / 1 / 2 | 7 / 1 / 0 | 83.3% to 87.5% | 71.4% to 100% |
 | Format recognition | 6 / 0 / 2 | 8 / 0 / 0 | 100% | 75.0% to 100% |
 
-The other rules are unchanged. The corpus file now has SHA-256 `cf87973d1e0e33fbeb83ac4306bdfc5d6f485b5c81128bc6f0fc90fa4425c4e3` with LF line endings (47 responses).
+The other rules are unchanged. With these pages the corpus file has SHA-256 `cf87973d1e0e33fbeb83ac4306bdfc5d6f485b5c81128bc6f0fc90fa4425c4e3` with LF line endings (47 responses).
+
+**Keys inside a string.** JSON and JavaScript strings write a line break as `\n` or `\r\n`. The private-key rule now accepts these two forms, for every key type it knows. No other backslash is accepted. Seven pages were added:
+
+- `pem-json`, `pem-json-ec` and `pem-js-crlf` each hold one key to find. The earlier rule missed all three.
+- `pem-json-crossed` opens with one key type and closes with another. The rule skips it.
+- `pem-json-public` holds a public key. The rule skips it.
+- `pem-js-regex` and `pem-js-template` hold code that handles keys, but no key. The rule skips both.
+
+| Private-key rule, same 54 pages | TP / FP / FN before | After | Precision | Recall |
+| --- | --- | --- | --- | --- |
+| Owner review | 7 / 1 / 3 | 10 / 1 / 0 | 87.5% to 90.9% | 70.0% to 100% |
+| Format recognition | 8 / 0 / 3 | 11 / 0 / 0 | 100% | 72.7% to 100% |
+
+One key gives one row: the assignment rule does not match the same value. A complete Google Cloud key file gives two rows, both named `private_key`. The second one is the key's ID in the field `private_key_id`, which the assignment rule already reported before.
+
+The other rules are unchanged. The corpus file now has SHA-256 `208ac5efb578dadeaf27f5ba138023516adc2852caee8dc09e36dffa90319d5a` with LF line endings (54 responses).
 
 ## Verified defects and changes
 
