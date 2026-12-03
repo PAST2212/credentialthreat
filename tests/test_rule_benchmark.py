@@ -26,6 +26,9 @@ class BenchmarkTests(unittest.IsolatedAsyncioTestCase):
             "pem-panel": ["private_key"], "pem-rsa": ["private_key"],
             "pem-ec": ["private_key"], "pem-openssh": ["private_key"],
             "pem-crossed-ec": [], "pem-crossed-openssh": [], "pem-ec-public": [],
+            # One row each: the assignment rule must not report the same key again for its field name.
+            "pem-json": ["private_key"], "pem-json-ec": ["private_key"], "pem-js-crlf": ["private_key"],
+            "pem-json-crossed": [], "pem-json-public": [], "pem-js-regex": [], "pem-js-template": [],
         }
         pages = {page.name: page for page in PAGES}
         scanner = Scanner()
