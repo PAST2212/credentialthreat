@@ -1,6 +1,7 @@
 """HTTP request helpers shared by the website scan stages."""
 
 import asyncio
+import codecs
 from collections import Counter
 import contextlib
 from dataclasses import dataclass
@@ -32,8 +33,11 @@ BINARY_CONTENT = re.compile(
     r"|vnd\.ms-|msword|vnd\.openxmlformats|wasm))", re.IGNORECASE)
 # Types that say nothing about the body: nginx sends application/octet-stream for every extension it has no type
 # for (.env, .yml, .map, .bak) and video/mp2t for TypeScript sources (.ts). The first chunk decides: binary data
-# holds NUL bytes, text does not.
+# holds NUL bytes, text does not, unless it is UTF-16.
 GENERIC_CONTENT = re.compile(r"(application/octet-stream|video/mp2t)\b", re.IGNORECASE)
+# How a file says that it is UTF-16: its first two bytes (PowerShell writes them) or the Content-Type header.
+UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+UTF16_CHARSET = re.compile(r"""(?<![\w-])charset=["']?utf-16(le|be)?(?![\w-])""", re.IGNORECASE)
 
 
 # aiohttp rejects a header line over 8,190 bytes by default. A production page sent an 8,249-byte
@@ -188,19 +192,31 @@ def _redirect_target(url: str, location: str | None, scope) -> str | None:
     return target if target and url_in_scope(target, scope) else None
 
 
-async def _read_text(response, max_bytes: int, sniff: bool = False) -> tuple[str, bool] | None:
-    """The body as text and whether it was cut, or None when `sniff` finds a NUL byte in the first chunk."""
+def _decode(body: bytes, content_type: str) -> str:
+    """The body as UTF-16 or UTF-8 text, without the bytes that cannot be decoded."""
+    if body.startswith(UTF16_MARKS):
+        return body.decode("utf-16", "ignore")  # the mark gives the byte order and is left out
+    charset = UTF16_CHARSET.search(content_type)
+    # A server may announce UTF-16 for text that is UTF-8. Such text holds no NUL byte, UTF-16 has one per ASCII letter.
+    if charset and b"\0" in body:
+        return body.decode("utf-16-be" if (charset[1] or "").lower() == "be" else "utf-16-le", "ignore")
+    return body.decode("utf-8", "ignore")
+
+
+async def _read_text(response, max_bytes: int, content_type: str) -> tuple[str, bool] | None:
+    """The body as text and whether it was cut, or None when a generic type turns out to be binary."""
     body = bytearray()
     truncated = False
+    sniff = GENERIC_CONTENT.match(content_type) and not UTF16_CHARSET.search(content_type)
     async for chunk in response.content.iter_chunked(CHUNK_BYTES):
-        if sniff and not body and b"\0" in chunk:
+        if sniff and not body and b"\0" in chunk and not chunk.startswith(UTF16_MARKS):
             return None
         body += chunk
         if len(body) > max_bytes:
             del body[max_bytes:]
             truncated = True
             break
-    return body.decode("utf-8", "ignore"), truncated
+    return _decode(body, content_type), truncated
 
 
 async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None, pacer: HostPacer | None = None,
@@ -210,9 +226,10 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
 
     Redirects are followed only to URLs inside ``scope`` (at most MAX_REDIRECTS hops); every hop
     goes through the same connector checks. 429/503 and read timeouts are retried, connect timeouts
-    up to ``connect_retries`` times. A host that stays without an answer is given up (``HostPacer.failed``). Bot challenges and binary content types are not downloaded, a generic type
-    is read unless its first chunk holds a NUL byte, and bodies are cut at ``max_bytes``. Error-status bodies are returned for scanning but counted as
-    ``HTTP <status> read``, not ``ok``. Each call adds exactly one entry to ``outcomes``.
+    up to ``connect_retries`` times. A host that stays without an answer is given up (``HostPacer.failed``). Bot
+    challenges and binary content types are not downloaded, a generic type is read unless its first chunk holds a NUL
+    byte and is not UTF-16, and bodies are cut at ``max_bytes``. Error-status bodies are returned for scanning but
+    counted as ``HTTP <status> read``, not ``ok``. Each call adds exactly one entry to ``outcomes``.
     """
     outcomes = outcomes if outcomes is not None else Counter()
     sleep = sleep or asyncio.sleep
@@ -249,8 +266,7 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                         else:
                             content_type = (response.headers.get("Content-Type") or "").strip()
                             redirect, binary = 300 <= status < 400, bool(BINARY_CONTENT.match(content_type))
-                            body = None if redirect or binary else await _read_text(
-                                response, max_bytes, sniff=bool(GENERIC_CONTENT.match(content_type)))
+                            body = None if redirect or binary else await _read_text(response, max_bytes, content_type)
                             if pacer is not None:
                                 pacer.succeeded(host)
                             if redirect:
