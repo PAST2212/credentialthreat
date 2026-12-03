@@ -121,7 +121,8 @@ class HostPacer:
         self.paused_until[host] = max(self.paused_until.get(host, 0.0), self.clock() + delay)
 
     def failed(self, host: str) -> None:
-        """Count a request that cost time and got no answer: HTTP 429 or 503, a timeout or a dropped connection."""
+        """Count a request that cost time and got no answer: HTTP 429 or 503, a timeout or a connection dropped
+        before any of the body arrived."""
         count, since = self.failures.get(host, (0, self.clock()))
         self.failures[host] = (count + 1, since)
         if count + 1 >= GIVE_UP_FAILURES and self.clock() - since >= GIVE_UP_SECONDS:
@@ -203,9 +204,11 @@ def _decode(body: bytes, content_type: str) -> str:
     return body.decode("utf-8", "ignore")
 
 
-async def _read_text(response, max_bytes: int, content_type: str) -> tuple[str, bool] | None:
-    """The body as text and whether it was cut, or None when a generic type turns out to be binary."""
-    body = bytearray()
+async def _read_text(response, body: bytearray, max_bytes: int, content_type: str) -> tuple[str, bool] | None:
+    """The body as text and whether it was cut, or None when a generic type turns out to be binary.
+
+    Fills ``body``, so the caller still has the received part when reading fails.
+    """
     truncated = False
     sniff = GENERIC_CONTENT.match(content_type) and not UTF16_CHARSET.search(content_type)
     async for chunk in response.content.iter_chunked(CHUNK_BYTES):
@@ -219,6 +222,13 @@ async def _read_text(response, max_bytes: int, content_type: str) -> tuple[str, 
     return _decode(body, content_type), truncated
 
 
+def _read_outcome(status: int, complete: bool) -> str:
+    """Outcome name of a response whose text is returned. An error status never counts as ok."""
+    if 200 <= status < 300:
+        return "ok" if complete else "truncated"
+    return f"HTTP {status} read"
+
+
 async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None, pacer: HostPacer | None = None,
                      outcomes: Counter | None = None, sleep=None, max_bytes: int = MAX_BODY_BYTES,
                      connect_retries: int = 0) -> Page | None:
@@ -228,18 +238,28 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
     goes through the same connector checks. 429/503 and read timeouts are retried, connect timeouts
     up to ``connect_retries`` times. A host that stays without an answer is given up (``HostPacer.failed``). Bot
     challenges and binary content types are not downloaded, a generic type is read unless its first chunk holds a NUL
-    byte and is not UTF-16, and bodies are cut at ``max_bytes``. Error-status bodies are returned for scanning but
-    counted as ``HTTP <status> read``, not ``ok``. Each call adds exactly one entry to ``outcomes``.
+    byte and is not UTF-16, and bodies are cut at ``max_bytes``. When a body ends early and no later attempt reads it
+    to the end, the longest part that was received is returned and counted as ``truncated``. Error-status bodies are
+    returned for scanning but counted as ``HTTP <status> read``, not ``ok`` or ``truncated``. Each call adds exactly
+    one entry to ``outcomes``.
     """
     outcomes = outcomes if outcomes is not None else Counter()
     sleep = sleep or asyncio.sleep
     connect_timeouts = 0
     cookies = None  # set by this request's redirects, for sites that redirect until their cookie comes back
+    part = None  # the longest text received from this URL before the connection ended
+
+    def incomplete(reason: str) -> Page | None:
+        """End without a complete text: return the part if there is one, else count the reason."""
+        outcomes[_read_outcome(part.status, complete=False) if part else reason] += 1
+        return part
+
     for _hop in range(MAX_REDIRECTS + 1):
         attempt = 0
         while True:
             attempt += 1
             wait = None
+            answered = False  # the server sent some of the body before it ended the connection
             host = urlsplit(url).hostname or ""
             try:
                 # The host slot is held only for this attempt; retries wait for it again.
@@ -252,45 +272,49 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                         status = response.status
                         if is_bot_challenge(status, response.headers):
                             # The challenge holds no site content, and repeating the request does not pass it.
-                            outcomes["bot challenge"] += 1
-                            return None
+                            return incomplete("bot challenge")
                         if status in RETRY_STATUSES:
                             delay = retry_delay(response.headers, attempt)
                             if pacer is not None:
                                 pacer.throttled(host, delay)  # the next attempt waits in pacer.wait
                                 pacer.failed(host)
                             if attempt >= MAX_ATTEMPTS:
-                                outcomes[f"HTTP {status}"] += 1
-                                return None
+                                return incomplete(f"HTTP {status}")
                             wait = 0.0 if pacer is not None else delay
                         else:
                             content_type = (response.headers.get("Content-Type") or "").strip()
                             redirect, binary = 300 <= status < 400, bool(BINARY_CONTENT.match(content_type))
-                            body = None if redirect or binary else await _read_text(response, max_bytes, content_type)
+                            received = bytearray()
+                            try:
+                                body = (None if redirect or binary
+                                        else await _read_text(response, received, max_bytes, content_type))
+                            except (asyncio.TimeoutError, aiohttp.ClientError) as exc:
+                                text = _decode(received, content_type)
+                                if len(text) > len(part.text if part else ""):
+                                    part = Page(url, status, text, content_type.lower())
+                                # A host whose files are all shorter than announced answers, one that stalls does not.
+                                answered = bool(received) and not isinstance(exc, asyncio.TimeoutError)
+                                if answered and pacer is not None:
+                                    pacer.succeeded(host)
+                                raise
                             if pacer is not None:
                                 pacer.succeeded(host)
                             if redirect:
                                 target = _redirect_target(url, response.headers.get("Location"), scope)
                                 if target is None:
-                                    outcomes["redirect skipped"] += 1
-                                    return None
+                                    return incomplete("redirect skipped")
                                 if set_cookies := response.headers.getall("Set-Cookie", ()):
                                     cookies = cookies or aiohttp.CookieJar()
                                     cookies.update_cookies_from_headers(set_cookies, URL(url))
-                                url = target
+                                url, part = target, None
                                 break
                             if body is None:
-                                outcomes["binary"] += 1
-                                return None
+                                return incomplete("binary")
                             text, truncated = body
-                            if 200 <= status < 300:
-                                outcomes["truncated" if truncated else "ok"] += 1
-                            else:
-                                outcomes[f"HTTP {status} read"] += 1
+                            outcomes[_read_outcome(status, complete=not truncated)] += 1
                             return Page(url, status, text, content_type.lower())
             except HostGivenUp:
-                outcomes["host given up"] += 1
-                return None
+                return incomplete("host given up")
             except aiohttp.ConnectionTimeoutError:
                 # A host that did not accept a connection rarely does on a second try. But when CPU-bound
                 # work blocks the event loop past sock_connect, a connection that succeeded ends the same way.
@@ -298,27 +322,22 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                 if pacer is not None:
                     pacer.failed(host)
                 if connect_timeouts > connect_retries:
-                    outcomes["connect timeout"] += 1
-                    return None
+                    return incomplete("connect timeout")
                 attempt -= 1  # the retry does not use up the attempts for 429/503 and read timeouts
             except (asyncio.TimeoutError, aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError) as exc:
-                if pacer is not None:
+                if pacer is not None and not answered:
                     pacer.failed(host)
                 if attempt >= MAX_ATTEMPTS:
-                    outcomes["timeout" if isinstance(exc, asyncio.TimeoutError) else "connection"] += 1
-                    return None
+                    return incomplete("timeout" if isinstance(exc, asyncio.TimeoutError) else "connection")
                 wait = 2.0 ** attempt
             except (aiohttp.ClientConnectionError, aiohttp.InvalidURL) as exc:
-                outcomes[connection_failure(exc)] += 1
-                return None
+                return incomplete(connection_failure(exc))
             except aiohttp.ClientResponseError:
                 # The answer could not be parsed as HTTP, for example binary data from a push or VPN endpoint on 443.
-                outcomes["invalid response"] += 1
-                return None
+                return incomplete("invalid response")
             except Exception as exc:
                 logger.error("Website request failed (%s)", type(exc).__name__)
-                outcomes["error"] += 1
-                return None
+                return incomplete("error")
             if wait:
                 await sleep(wait)
     outcomes["too many redirects"] += 1
