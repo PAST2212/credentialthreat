@@ -15,8 +15,8 @@ from credentialthreat.core.credentialsearch import ScanerCredentials, script_imp
 from credentialthreat.core.fetch import HostPacer, Page, fetch_text, get_header, website_session
 from credentialthreat.core.interrupt_handler import AsyncCancellationManager
 from credentialthreat.core.markup import Tag, find_tags
-from credentialthreat.core.website import (PublicDestinationConnector, canonical_url, module_imports, report_origin,
-                                           resolve_reference, url_in_scope)
+from credentialthreat.core.website import (URL_PADDING, PublicDestinationConnector, canonical_url, module_imports,
+                                           report_origin, resolve_reference, url_in_scope)
 
 
 logger = logging.getLogger(__name__)
@@ -71,18 +71,19 @@ class ScanerNetworkResources:
 
     @staticmethod
     def _clean_url(url: str) -> str:
-        """ handle double-escaped URLs with backslashes """
+        """The address without escaping backslashes, and without blanks and quotes around it.
+
+        Slashes stay as they are, because a server can tell `//` in a path from `/`.
+        """
         try:
-            # Remove JSON escaping
-            url = url.replace('\\"', '"').replace('\\/', '/')
+            url = url.replace('\\"', '"')
 
-            # Remove unnecessary escaping
-            url = re.sub(r'\\+', '/', url)
+            # A run of backslashes escapes the slash after it. Without a slash after it, the run stands for one slash.
+            # One pattern covers both cases: one that requires the slash would try a long run from every position.
+            url = re.sub(r'\\++/?+', '/', url)
 
-            # Fix double slashes inside the path; keep the scheme separator and protocol-relative '//host'
-            url = re.sub(r'(?<=[^:/])/{2,}', '/', url)
-
-            return url.strip('"\'')
+            # Blanks and quotes together, because a blank can follow a quote
+            return url.strip(URL_PADDING + '"\'')
         except Exception as e:
             logger.error("URL normalization failed (%s)", type(e).__name__)
             return url
