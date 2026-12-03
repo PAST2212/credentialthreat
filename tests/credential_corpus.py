@@ -51,6 +51,8 @@ OPENSSH = PEM.replace("PRIVATE KEY", "OPENSSH PRIVATE KEY")
 JSON_PEM = PEM.replace("\n", r"\n")
 JSON_EC = EC.replace("\n", r"\n")
 JS_RSA_CRLF = RSA.replace("\n", r"\r\n")
+# PHP's json_encode also writes / as \/. This body decodes to plain text, too.
+PHP_PEM = JSON_PEM.replace("RklYVFVSRQ==", r"RklYVFVSRT8\/Pw==")
 ID = "AKIA" + "TEST" * 4
 
 PAGES = (
@@ -99,8 +101,13 @@ PAGES = (
          JSON_EC.replace("END EC PRIVATE", "END RSA PRIVATE"), r'\n"}</script>'),
     page("pem-json-public", '<script type="application/json">{"public_key":"',
          JSON_PEM.replace("PRIVATE", "PUBLIC"), r'\n"}</script>'),
-    # Code that handles keys but holds none: a search pattern and a template.
+    page("pem-php-json", '<script type="application/json">{"private_key":"', Target(PHP_PEM, P), r'\n"}</script>'),
+    page("pem-php-json-crossed", '<script type="application/json">{"private_key":"',
+         PHP_PEM.replace("END PRIVATE", "END RSA PRIVATE"), r'\n"}</script>'),
+    # Code that handles keys but holds none: search patterns and a template.
     page("pem-js-regex", r'<script>const empty = /-----BEGIN PRIVATE KEY-----\s+-----END PRIVATE KEY-----/;</script>'),
+    page("pem-js-regex-class",
+         r'<script>const body = /-----BEGIN PRIVATE KEY-----[A-Za-z0-9+\/=\n]+-----END PRIVATE KEY-----/;</script>'),
     page("pem-js-template", r'<script>const text = `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;</script>'),
     page("id-panel", '<span>', Target(ID, K), '</span>'),
     page("id-attribute", '<div data-id="', Target(ID, K), '"></div>'),

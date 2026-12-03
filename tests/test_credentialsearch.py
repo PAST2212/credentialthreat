@@ -273,7 +273,8 @@ class MatcherTests(unittest.TestCase):
         begin, other_end = "-----BEGIN PRIVATE KEY-----", "-----END EC PRIVATE KEY-----"
         line = "A" * 64
         for body in ("A" * 28, "A" * 400_000, (line + r"\n") * 6_000, (line + r"\r\n") * 6_000, (line + "\n") * 6_000,
-                     r"\n" * 200_000, r"\r" * 200_000, (begin + r"\nAAAA\n") * 12_000):
+                     (line + r"\/") * 6_000, r"\n" * 200_000, r"\r" * 200_000, r"\/" * 200_000,
+                     (begin + r"\nAAAA\n") * 12_000):
             for end in ("", other_end):
                 started = time.perf_counter()
                 self.assertEqual(scanner._findings(begin + body + end), [])
@@ -286,7 +287,7 @@ class MatcherTests(unittest.TestCase):
 
         scanner = ScanerCredentials()
         begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
-        for body in (("A" * 64 + r"\n") * 8_000, "A" * 500_000):
+        for body in (("A" * 64 + r"\n") * 8_000, (r"A\/" * 20 + r"\n") * 8_000, "A" * 500_000):
             with self.subTest(length=len(body)):
                 text = begin + body + end
                 tracemalloc.start()
