@@ -143,10 +143,11 @@ class ScanerCredentials:
             # The literal eyJ comes first, so the lookahead runs only where a header starts, not at every
             # position of a long base64 run.
             'jwt': r'eyJ(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*',
-            # A JSON or JavaScript string writes a line break as \n or \r\n; no other backslash is accepted.
+            # A JSON or JavaScript string writes a line break as \n or \r\n, and PHP's json_encode writes / as \/.
+            # No other backslash is accepted.
             # The repetitions are possessive (++): with plain ones an unfinished key takes exponential time.
             'private_key': (r'-----BEGIN (?P<kind>(?:(?:RSA|EC|OPENSSH) )?PRIVATE KEY)-----'
-                            r'(?:[A-Za-z0-9\s/+=]++|(?:\\r)?\\n)++-----END (?P=kind)-----'),
+                            r'(?:[A-Za-z0-9\s/+=]++|(?:\\r)?\\n|\\/)++-----END (?P=kind)-----'),
             # Not the key ID of a presigned S3 URL, plain or URL-encoded: such a URL is made to be handed out.
             'aws_keys': r'(?<!X-Amz-Credential=)(?<!X-Amz-Credential%3D)(?<!X-Amz-Credential%3d)AKIA[0-9A-Z]{16}'
         }

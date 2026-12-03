@@ -73,7 +73,20 @@ The other rules are unchanged. With these pages the corpus file has SHA-256 `cf8
 
 One key gives one row: the assignment rule does not match the same value. A complete Google Cloud key file gives two rows, both named `private_key`. The second one is the key's ID in the field `private_key_id`, which the assignment rule already reported before.
 
-The other rules are unchanged. The corpus file now has SHA-256 `208ac5efb578dadeaf27f5ba138023516adc2852caee8dc09e36dffa90319d5a` with LF line endings (54 responses).
+The other rules are unchanged. With these pages the corpus file has SHA-256 `208ac5efb578dadeaf27f5ba138023516adc2852caee8dc09e36dffa90319d5a` with LF line endings (54 responses).
+
+**Keys in JSON from PHP.** PHP's `json_encode` writes `/` as `\/` by default, and most long keys contain a `/`. The private-key rule now accepts `\/`, too. Any other backslash still ends the match. Three pages were added:
+
+- `pem-php-json` holds one key to find. The earlier rule missed it.
+- `pem-php-json-crossed` opens with one key type and closes with another. The rule skips it.
+- `pem-js-regex-class` holds a search pattern that contains `\/`, but no key. The rule skips it.
+
+| Private-key rule, same 57 pages | TP / FP / FN before | After | Precision | Recall |
+| --- | --- | --- | --- | --- |
+| Owner review | 10 / 1 / 1 | 11 / 1 / 0 | 90.9% to 91.7% | 90.9% to 100% |
+| Format recognition | 11 / 0 / 1 | 12 / 0 / 0 | 100% | 91.7% to 100% |
+
+The other rules are unchanged. The corpus file now has SHA-256 `65f75db591228b41a7142e1b4038835e10f0d436cda469b3a3f83273fd245e39` with LF line endings (57 responses).
 
 ## Verified defects and changes
 
