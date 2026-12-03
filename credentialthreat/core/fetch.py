@@ -283,11 +283,15 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
 
     def incomplete(reason: str, answer: Page | None = None) -> Page | None:
         """End with the part if it holds text, else with the answer, counted as the reason."""
-        page = part.page() if part is not None else None
+        page = None
+        if part is not None:
+            outcome, page = part.outcome, part.page()  # the outcome first: it depends on the error
+            part.data.clear()
+            part.error = None
         if page is None or not page.text:
             outcomes[reason] += 1
             return answer
-        outcomes[part.outcome] += 1
+        outcomes[outcome] += 1
         return page
 
     for _hop in range(MAX_REDIRECTS + 1):
@@ -361,12 +365,16 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
                     return incomplete("connect timeout")
                 attempt -= 1  # the retry does not use up the attempts for 429/503 and read timeouts
             except (asyncio.TimeoutError, aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError) as exc:
+                # aiohttp and the part keep this error. Its traceback would keep every variable of this request and
+                # of its caller, such as the page text, until the next garbage collection.
+                exc.__traceback__ = None
                 if pacer is not None and not answered:
                     pacer.failed(host)
                 if attempt >= MAX_ATTEMPTS:
                     return incomplete("timeout" if isinstance(exc, asyncio.TimeoutError) else "connection")
                 wait = 2.0 ** attempt
             except (aiohttp.ClientConnectionError, aiohttp.InvalidURL) as exc:
+                exc.__traceback__ = None  # as above
                 return incomplete(connection_failure(exc))
             except aiohttp.ClientResponseError:
                 # The answer could not be parsed as HTTP, for example binary data from a push or VPN endpoint on 443.
