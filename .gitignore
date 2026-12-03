@@ -1,4 +1,9 @@
 test/
+tests/
+reports/
+CLAUDE.md
+AGENTS.md
+.claude/
 __pycache__
 .venv
 *.idea
