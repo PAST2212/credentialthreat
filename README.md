@@ -56,7 +56,7 @@ python3 credentialthreat.py --limit 200000
 ```
 
 Options:
-- `--limit`: Maximum number of pages to scan, and separately of other resources such as scripts (default: 100000). See [Website scanner](#website-scanner) for how it is applied.
+- `--limit`: Maximum number of pages to scan, and separately of other resources such as scripts (default: 100000). It must not be negative; `0` scans only the start pages. See [Website scanner](#website-scanner) for how it is applied.
 
 ## Updating
 

@@ -72,6 +72,8 @@ def parse_arguments():
     coverage.add_argument("--source", choices=[provider.NAME for provider in PROVIDERS],
                           help="Query a single coverage provider (default: both)")
     args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit must not be negative")
     if args.command == "coverage" and args.samples < 1:
         coverage.error("--samples must be positive")
     return args
