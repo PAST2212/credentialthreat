@@ -137,7 +137,9 @@ class ScanerCredentials:
             r"(?P<quote>\\{0,7}+['\"])" +  # The value ends with the same quote, backslashes included
             # Fetch API option credentials: "same-origin" and CORS mode "use-credentials", not secrets
             r"(?!(?:same-origin|use-credentials)(?P=quote))" +
-            r"(?P<value>[0-9a-zA-Z\-_=+/]{8,128})(?P=quote)"
+            r"(?P<value>[0-9a-zA-Z\-_=+/]{8,128})(?P=quote)" +
+            # Not compared, as in {credentials:"function"==typeof e}: the text is then no value of the key.
+            r"(?!\s*[=!]=)"
         )
         # The rule as written, matched case-insensitively (tests/measure_rules.py reads it).
         self.credential_pattern = r"(?P<label>" + base_pattern + assignment

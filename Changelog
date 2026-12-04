@@ -1,3 +1,6 @@
+Unreleased
+- a quoted text that is compared, as in credentials:"function"==typeof e, is no longer reported as a value
+
 v 2.2 (03.12.2026)
 - run "pip install -r requirements.txt" again: the new package Brotli is needed to read files sent with Brotli compression
 - EC and OpenSSH private keys are now found
