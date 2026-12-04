@@ -174,9 +174,11 @@ class SubdomainScanner:
         report = await self.tasks_subdomains(iterables)
 
         elapsed = time.time() - start_time
+        hosts = combined_values(result for result in report if result.kind == "hosts")
+        urls = combined_values(result for result in report if result.kind == "urls")
         print(
             f"Scan completed in {elapsed:.2f} seconds. "
-            f"Found {len(combined_values(report))} subdomains. "
+            f"Found {len(hosts)} subdomains and {len(urls)} page URLs. "
             f"Average: {elapsed / total_domains:.2f} seconds per domain"
         )
 
