@@ -60,6 +60,24 @@ def is_key(match: re.Match, text: str) -> bool:
     return start >= 0 and not choice.search(text[max(0, start - KEY_LENGTH):start])
 
 
+NOT_ALPHANUMERIC = re.compile(r"[^a-z0-9]++")
+
+
+def names_its_key(match: re.Match, text: str) -> bool:
+    """Whether the value contains the field name that the assignment rule matched, ignoring case and separators.
+
+    Constant tables do this, as in {ACCESS_TOKEN:"access_token"} or {CLIENT_CREDENTIALS_GRANT:"client_credentials"}:
+    the value is the name in another spelling, no secret.
+    """
+    name = NOT_ALPHANUMERIC.sub("", text[slice(*match.span("label"))].lower())
+    return name in NOT_ALPHANUMERIC.sub("", text[slice(*match.span("value"))].lower())
+
+
+def is_candidate(match: re.Match, text: str) -> bool:
+    """Whether a match of the assignment rule is reported: its quoted name is a key and its value does not name it."""
+    return is_key(match, text) and not names_its_key(match, text)
+
+
 def script_imports(page: Page, scope) -> list[str]:
     """The in-scope modules a script that loaded (JavaScript, 2xx) imports, in order of appearance."""
     content_type = page.content_type
@@ -196,7 +214,7 @@ class ScanerCredentials:
     def _findings(self, data: str) -> list[tuple[str, str]]:
         labels_by_span: dict[tuple[int, int], list[str]] = {}
         for match in self._assignment.finditer(fold_case(data)):
-            if not is_key(match, data):
+            if not is_candidate(match, data):
                 continue
             labels_by_span[match.span("value")] = [data[slice(*match.span("label"))].lower()]
         for pattern_name, pattern in self.additional_patterns.items():

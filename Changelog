@@ -10,6 +10,7 @@ Unreleased
 - a page that two addresses redirect to is read once per scan, so a finding in it is no longer reported twice
 - discovery also asks Shodan's copy of the Certificate Transparency logs for host names, without an API key; for a large retailer it knew 2,299 names where crt.sh knew 1,100, and only 179 names were in both; it fails for most domains, so a failed query is a warning, named in the summary and again after the report, and leaves the exit code unchanged
 - discovery also reads URLs that the Wayback Machine archived: four pages of its index per domain, spread over the whole index; scripts and data or configuration files are all kept and other pages at most 1,000 per domain, without binary files, Kasada challenge scripts and URLs that differ only in their query
+- a value that contains its own key name, as in the constant table {ACCESS_TOKEN:"access_token"}, is no longer reported
 
 v 2.2 (03.12.2026)
 - run "pip install -r requirements.txt" again: the new package Brotli is needed to read files sent with Brotli compression
