@@ -12,7 +12,7 @@ Find leaked credentials and sensitive data (e.g., tokens, API keys) based on URL
 - Network Resource Detection (JavaScript, Configuration Files)
 - Enhanced Credential Pattern Detection
 - Smart URL Prioritization
-- Multiprocessing based on CPU cores
+- Multiprocessing based on CPU cores (one worker per physical core but one, and at least one)
 - DDoS Prevention Instruments (e.g., time delays)
 - Configurable URL Scan Limit (default: 100,000)
 
