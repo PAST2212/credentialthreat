@@ -13,6 +13,7 @@ from credentialthreat.recon.anubisdb import ScanerAnubisDb
 from credentialthreat.recon.crtsh import ScanerCrtsh
 from credentialthreat.recon.otx import ScanerOtxUrls
 from credentialthreat.recon.rapiddns import ScanerRapidDns
+from credentialthreat.recon.shodanct import ScanerShodanCt
 
 
 @dataclass
@@ -33,6 +34,10 @@ SUBDOMAIN_SERVICES = {
     },
     'anubisdb': {
         'scanner': ScanerAnubisDb,
+        'rate_limit': 10
+    },
+    'shodanct': {
+        'scanner': ScanerShodanCt,
         'rate_limit': 10
     },
     # Page URLs instead of host names (QueryResult.kind "urls"); the CLI sends them to the page stage.

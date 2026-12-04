@@ -8,6 +8,7 @@ Unreleased
 - require("lodash") and other package names in inline scripts are no longer requested as addresses
 - a JWT is reported only where a token starts, not inside other base64 text, and long runs of base64 JSON no longer hold up a worker for seconds
 - a page that two addresses redirect to is read once per scan, so a finding in it is no longer reported twice
+- discovery also asks Shodan's copy of the Certificate Transparency logs for host names, without an API key; for a large retailer it knew 2,299 names where crt.sh knew 1,100, and only 179 names were in both
 
 v 2.2 (03.12.2026)
 - run "pip install -r requirements.txt" again: the new package Brotli is needed to read files sent with Brotli compression

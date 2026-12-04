@@ -27,6 +27,7 @@ DISCOVERY_LIMITS = (
     "  crt.sh HTTPS (per IP, published 2023-06-09): 5/minute, hour unknown, day unknown\n"
     "  RapidDNS web search (per public IP): 30/minute, hour unknown, day unknown\n"
     "  AnubisDB API (per source IP): 360/minute (60 per 10 seconds), hour unknown, day unknown\n"
+    "  Shodan CT log API (without API key): minute unknown (Shodan API plans: 1/second), hour unknown, day unknown\n"
     "  AlienVault OTX URL list (without API key): minute unknown, hour unknown, day unknown; "
     "at most 4 requests per domain"
 )
