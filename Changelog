@@ -7,6 +7,7 @@ Unreleased
 - links whose query holds &amp;region=, &amp;section=, &amp;param= and the like are requested as written; before, they became ®ion=, §ion= and ¶m=
 - require("lodash") and other package names in inline scripts are no longer requested as addresses
 - a JWT is reported only where a token starts, not inside other base64 text, and long runs of base64 JSON no longer hold up a worker for seconds
+- a page that two addresses redirect to is read once per scan, so a finding in it is no longer reported twice
 
 v 2.2 (03.12.2026)
 - run "pip install -r requirements.txt" again: the new package Brotli is needed to read files sent with Brotli compression
