@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import asyncio
-from html import unescape
 import logging
 from typing import Union
 import aiohttp
@@ -40,13 +39,17 @@ class ScanerInternalLinks:
 
     @staticmethod
     def _process_link(link: str, base_url: str) -> Union[str, None]:
-        """Resolve an href against its page's base address; only fetchable, non-binary pages remain."""
+        """Resolve an href against its page's base address; only fetchable, non-binary pages remain.
+
+        The markup reader has decoded the href's character references already. Decoding them again read the query
+        parameters &region, &section and &param as the characters ®, § and ¶.
+        """
         try:
-            link = unescape(link.strip())
+            link = link.strip()
             if not link:
                 return None
             url = canonical_url(join_url(base_url, link))
-        except (AttributeError, ValueError):  # unescape refuses a character number of more than 4,300 digits
+        except (AttributeError, ValueError):
             return None
         if url is None or is_binary_url(url):
             return None
