@@ -10,7 +10,7 @@ from colorama import Fore, Style
 from credentialthreat.core.files import InvalidDomain, ManageFiles
 from credentialthreat.core.coverage import PROVIDERS, run_coverage
 from credentialthreat.core.subdomainsearch import scan_subdomain_report
-from credentialthreat.core.discovery import combined_values, log_query_summary
+from credentialthreat.core.discovery import combined_values, discovery_notes, log_query_summary
 from credentialthreat.core.internallinksearch import ScanerInternalLinks
 from credentialthreat.core.networksearch import ScanerNetworkResources
 from credentialthreat.core.credentialsearch import ScanerCredentials
@@ -140,7 +140,7 @@ def _next_imports(imported, requested: set, domains, budget: int) -> tuple[list[
     return kept, len(selected) - len(kept)
 
 
-def _write_scan_report(leaks, status, partial_discovery=False):
+def _write_scan_report(leaks, status, discovery_warnings=()):
     candidates = sum(len(matches) for _, _, matches in leaks)
     logging.info("Unverified credential matches: %d (affected resources: %d)", candidates, len(leaks))
     logging.info(Fore.RED + '\nStart Writing Results to .csv file in data/output folder' + Style.RESET_ALL)
@@ -148,9 +148,9 @@ def _write_scan_report(leaks, status, partial_discovery=False):
     print(Fore.GREEN + 'End Writing Results to .csv file in data/output folder\n' + Style.RESET_ALL)
     if status:
         logging.warning("Report written with incomplete discovery")
-    if partial_discovery:
+    for warning in discovery_warnings:
         # Not a failure (the exit code stays), but the report covers fewer hosts than the providers know.
-        logging.warning("Report written with partial discovery: a provider returned only part of its records")
+        logging.warning("Report written with partial discovery: %s", warning)
     return status
 
 
@@ -175,7 +175,8 @@ def _write_early_report(leaks) -> int:
 def _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks):
     """Discovery and the website stages, which add their findings to `leaks`.
 
-    Returns the exit code and whether discovery was partial. Raises StageFailed or ScanInterrupted to end early.
+    Returns the exit code and the discovery warnings to repeat after the report. Raises StageFailed or ScanInterrupted
+    to end early.
     """
     status = 0
     FG, FY, S = Fore.GREEN, Fore.YELLOW, Style.RESET_ALL
@@ -185,7 +186,8 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
         report = scan_subdomain_report(domains=domains)
         if log_query_summary(report):
             status = 1
-        partial_discovery = any(result.partial for result in report)
+        # Partial answers and failed optional providers leave the exit code alone but are noted after the report.
+        discovery_warnings = discovery_notes(report)
         subdomains = [host for host in combined_values(r for r in report if r.kind == "hosts")
                       if host_in_scope(host, domains)]
         logging.info("Discovered subdomains in scope: %d", len(subdomains))
@@ -244,7 +246,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
     host_names_scaled = UrlPrioritizer().prioritize_urls(urls=host_names_normalized, limit=url_limit, scope=domains)
     logging.info(FG + "End Internal URL Scan\n" + S)
     if not host_names_scaled and not start_resources:
-        return status, partial_discovery
+        return status, discovery_warnings
 
     network_files_whitelist = list(start_resources)
     scanned_pages: set = set(link_pages)
@@ -296,7 +298,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
     logging.info(FG + f'End Network Resource Scan: {end1-start1:.2f} Seconds needed' + S)
 
     if not network_files_scaled:
-        return status, partial_discovery
+        return status, discovery_warnings
 
     worker = partial(process_chunks_for_credentialsearch)
 
@@ -347,7 +349,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
 
     end2 = time.perf_counter()
     logging.info(FG + f"End Credential Leak Candidates Scan: {end2 - start2:.2f} Seconds needed\n" + S)
-    return status, partial_discovery
+    return status, discovery_warnings
 
 
 def _run_scan(killer):
@@ -387,7 +389,7 @@ def _run_scan(killer):
         leaks = []  # redacted candidates of every stage
         with findings.kept():
             try:
-                status, partial_discovery = _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks)
+                status, discovery_warnings = _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks)
             except ScanInterrupted:
                 _write_early_report(leaks)
                 raise
@@ -397,7 +399,7 @@ def _run_scan(killer):
                 logging.error("Unexpected error in main process (%s)", type(e).__name__)
                 return _write_early_report(leaks)
             with killer.defer_pool_signals():
-                return _write_scan_report(leaks, status, partial_discovery)
+                return _write_scan_report(leaks, status, discovery_warnings)
 
     except Exception as e:
         logging.error("Unexpected error in main process (%s)", type(e).__name__)

@@ -146,7 +146,8 @@ class SubdomainScanner:
                     return await self.scan_with_rate_limit(scanner, iterables, service)
                 except Exception as exc:
                     reason = error_reason(f"Subdomain discovery ({scanner.name})", exc)
-                    return [QueryResult(scanner.name, domain, None, reason=reason) for domain in iterables]
+                    return [QueryResult(scanner.name, domain, None, reason=reason, optional=scanner.optional)
+                            for domain in iterables]
 
             reports = await asyncio.gather(*(service_report(name, scanner) for name, scanner in scanner_pairs))
             return [query for report in reports for query in report]

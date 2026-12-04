@@ -17,9 +17,11 @@ class ScanerShodanCt(SubdomainProvider):
 
     For a large retailer it returned 2,299 names where crt.sh returned 1,100, and only 179 names were in both.
     For a domain with many certificates it can answer HTTP 200 with an empty body, which its CDN keeps for five days;
-    that is no confirmed zero, so it counts as an unrecognized answer.
+    that is no confirmed zero, so it counts as an unrecognized answer. On one day it answered 7 of 9 domains that way or
+    with HTTP 504, so its errors are warnings that do not fail the scan.
     """
     name = "Shodan CT"
+    optional = True
     retry_pause = 5.0  # Shodan publishes 1 request per second for its API plans, none for the CT log API
     query_interval = 1.0
 
