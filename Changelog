@@ -6,6 +6,7 @@ Unreleased
 - an invalid line in domains.txt is named by its number, and the CLI exits with code 2; before, the log said only "Unexpected error in main process (ValueError)"
 - links whose query holds &amp;region=, &amp;section=, &amp;param= and the like are requested as written; before, they became ®ion=, §ion= and ¶m=
 - require("lodash") and other package names in inline scripts are no longer requested as addresses
+- a JWT is reported only where a token starts, not inside other base64 text, and long runs of base64 JSON no longer hold up a worker for seconds
 
 v 2.2 (03.12.2026)
 - run "pip install -r requirements.txt" again: the new package Brotli is needed to read files sent with Brotli compression

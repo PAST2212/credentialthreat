@@ -160,7 +160,14 @@ class ScanerCredentials:
             # base64 JSON, such as a signed {"v":"1"} link parameter that filled a production report, is not a JWT.
             # The literal eyJ comes first, so the lookahead runs only where a header starts, not at every
             # position of a long base64 run.
-            'jwt': r'eyJ(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*',
+            # A JWT is a token of its own. After a letter, a digit, - or _, eyJ lies inside base64 (where a nested
+            # object of base64 JSON starts), unless an escape such as %22, %2522, \u0022, \x22 or \n ends there.
+            # Each start then searches only its own run, and a segment takes = only as padding at its end: with =
+            # anywhere in it, every eyJ of a long run searched to the run's end (30 KB took 1.8 s).
+            'jwt': (r'eyJ(?:(?<![A-Za-z0-9_-]eyJ)|(?<=%[0-9A-Fa-f]{2}eyJ)|(?<=%25[0-9A-Fa-f]{2}eyJ)'
+                    r'|(?<=\\u[0-9A-Fa-f]{4}eyJ)|(?<=\\x[0-9A-Fa-f]{2}eyJ)|(?<=\\[nrt]eyJ))'
+                    r'(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))'
+                    r'[A-Za-z0-9_-]++={0,2}\.[A-Za-z0-9_-]++={0,2}\.?[A-Za-z0-9-_.+/=]*'),
             # A JSON or JavaScript string writes a line break as \n or \r\n, and PHP's json_encode writes / as \/.
             # When that string is stored inside another one, each of them has more backslashes: up to eight before
             # n and r, up to seven before /. No other backslash is accepted.
