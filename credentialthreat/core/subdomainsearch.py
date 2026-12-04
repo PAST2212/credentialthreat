@@ -14,6 +14,7 @@ from credentialthreat.recon.crtsh import ScanerCrtsh
 from credentialthreat.recon.otx import ScanerOtxUrls
 from credentialthreat.recon.rapiddns import ScanerRapidDns
 from credentialthreat.recon.shodanct import ScanerShodanCt
+from credentialthreat.recon.wayback import ScanerWaybackUrls
 
 
 @dataclass
@@ -43,6 +44,10 @@ SUBDOMAIN_SERVICES = {
     # Page URLs instead of host names (QueryResult.kind "urls"); the CLI sends them to the page stage.
     'otx': {
         'scanner': ScanerOtxUrls,
+        'rate_limit': 10
+    },
+    'wayback': {
+        'scanner': ScanerWaybackUrls,
         'rate_limit': 10
     },
 }

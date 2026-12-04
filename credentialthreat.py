@@ -29,7 +29,9 @@ DISCOVERY_LIMITS = (
     "  AnubisDB API (per source IP): 360/minute (60 per 10 seconds), hour unknown, day unknown\n"
     "  Shodan CT log API (without API key): minute unknown (Shodan API plans: 1/second), hour unknown, day unknown\n"
     "  AlienVault OTX URL list (without API key): minute unknown, hour unknown, day unknown; "
-    "at most 4 requests per domain"
+    "at most 4 requests per domain\n"
+    "  Wayback Machine CDX API: 30/minute (named by the wayback client, not published by the Internet Archive), "
+    "hour unknown, day unknown; at most 5 requests per domain"
 )
 
 
