@@ -13,6 +13,8 @@ from credentialthreat.recon.anubisdb import ScanerAnubisDb
 from credentialthreat.recon.crtsh import ScanerCrtsh
 from credentialthreat.recon.otx import ScanerOtxUrls
 from credentialthreat.recon.rapiddns import ScanerRapidDns
+from credentialthreat.recon.shodanct import ScanerShodanCt
+from credentialthreat.recon.wayback import ScanerWaybackUrls
 
 
 @dataclass
@@ -35,9 +37,17 @@ SUBDOMAIN_SERVICES = {
         'scanner': ScanerAnubisDb,
         'rate_limit': 10
     },
+    'shodanct': {
+        'scanner': ScanerShodanCt,
+        'rate_limit': 10
+    },
     # Page URLs instead of host names (QueryResult.kind "urls"); the CLI sends them to the page stage.
     'otx': {
         'scanner': ScanerOtxUrls,
+        'rate_limit': 10
+    },
+    'wayback': {
+        'scanner': ScanerWaybackUrls,
         'rate_limit': 10
     },
 }
@@ -136,7 +146,8 @@ class SubdomainScanner:
                     return await self.scan_with_rate_limit(scanner, iterables, service)
                 except Exception as exc:
                     reason = error_reason(f"Subdomain discovery ({scanner.name})", exc)
-                    return [QueryResult(scanner.name, domain, None, reason=reason) for domain in iterables]
+                    return [QueryResult(scanner.name, domain, None, reason=reason, optional=scanner.optional)
+                            for domain in iterables]
 
             reports = await asyncio.gather(*(service_report(name, scanner) for name, scanner in scanner_pairs))
             return [query for report in reports for query in report]
@@ -174,9 +185,11 @@ class SubdomainScanner:
         report = await self.tasks_subdomains(iterables)
 
         elapsed = time.time() - start_time
+        hosts = combined_values(result for result in report if result.kind == "hosts")
+        urls = combined_values(result for result in report if result.kind == "urls")
         print(
             f"Scan completed in {elapsed:.2f} seconds. "
-            f"Found {len(combined_values(report))} subdomains. "
+            f"Found {len(hosts)} subdomains and {len(urls)} page URLs. "
             f"Average: {elapsed / total_domains:.2f} seconds per domain"
         )
 

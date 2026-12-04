@@ -7,10 +7,10 @@ import sys
 from collections import Counter
 from functools import partial
 from colorama import Fore, Style
-from credentialthreat.core.files import ManageFiles
+from credentialthreat.core.files import InvalidDomain, ManageFiles
 from credentialthreat.core.coverage import PROVIDERS, run_coverage
 from credentialthreat.core.subdomainsearch import scan_subdomain_report
-from credentialthreat.core.discovery import combined_values, log_query_summary
+from credentialthreat.core.discovery import combined_values, discovery_notes, log_query_summary
 from credentialthreat.core.internallinksearch import ScanerInternalLinks
 from credentialthreat.core.networksearch import ScanerNetworkResources
 from credentialthreat.core.credentialsearch import ScanerCredentials
@@ -27,16 +27,24 @@ DISCOVERY_LIMITS = (
     "  crt.sh HTTPS (per IP, published 2023-06-09): 5/minute, hour unknown, day unknown\n"
     "  RapidDNS web search (per public IP): 30/minute, hour unknown, day unknown\n"
     "  AnubisDB API (per source IP): 360/minute (60 per 10 seconds), hour unknown, day unknown\n"
+    "  Shodan CT log API (without API key): minute unknown (Shodan API plans: 1/second), hour unknown, day unknown\n"
     "  AlienVault OTX URL list (without API key): minute unknown, hour unknown, day unknown; "
-    "at most 4 requests per domain"
+    "at most 4 requests per domain\n"
+    "  Wayback Machine CDX API: 30/minute (named by the wayback client, not published by the Internet Archive), "
+    "hour unknown, day unknown; at most 5 requests per domain"
 )
 
 
 def process_chunks_for_credentialsearch(arg):
     """Function that runs in each process"""
-    network_files_chunk, domains, host_connections = arg
-    # Run async code in a new event loop
-    return asyncio.run(ScanerCredentials(scope=domains, host_connections=host_connections).get_results(network_files_chunk))
+    try:
+        network_files_chunk, domains, host_connections = arg
+        # Run async code in a new event loop
+        scanner = ScanerCredentials(scope=domains, host_connections=host_connections)
+        return asyncio.run(scanner.get_results(network_files_chunk))
+    except (KeyboardInterrupt, SystemExit) as error:
+        # A BaseException would kill the worker without resolving its pool result.
+        raise RuntimeError("Credential worker interrupted") from error
 
 
 def process_chunks_for_networksearch(arg):
@@ -53,9 +61,14 @@ def process_chunks_for_networksearch(arg):
 
 def process_chunks_for_internallinks(arg):
     """Function that runs in each process"""
-    fqdns, tld_extract, domains, host_connections = arg
-    # Run async code in a new event loop
-    return asyncio.run(ScanerInternalLinks(scope=domains, host_connections=host_connections).get_results(fqdns, tld_extract))
+    try:
+        fqdns, tld_extract, domains, host_connections = arg
+        # Run async code in a new event loop
+        scanner = ScanerInternalLinks(scope=domains, host_connections=host_connections)
+        return asyncio.run(scanner.get_results(fqdns, tld_extract))
+    except (KeyboardInterrupt, SystemExit) as error:
+        # A BaseException would kill the worker without resolving its pool result.
+        raise RuntimeError("Link worker interrupted") from error
 
 
 def parse_arguments():
@@ -72,6 +85,8 @@ def parse_arguments():
     coverage.add_argument("--source", choices=[provider.NAME for provider in PROVIDERS],
                           help="Query a single coverage provider (default: both)")
     args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit must not be negative")
     if args.command == "coverage" and args.samples < 1:
         coverage.error("--samples must be positive")
     return args
@@ -125,7 +140,7 @@ def _next_imports(imported, requested: set, domains, budget: int) -> tuple[list[
     return kept, len(selected) - len(kept)
 
 
-def _write_scan_report(leaks, status, partial_discovery=False):
+def _write_scan_report(leaks, status, discovery_warnings=()):
     candidates = sum(len(matches) for _, _, matches in leaks)
     logging.info("Unverified credential matches: %d (affected resources: %d)", candidates, len(leaks))
     logging.info(Fore.RED + '\nStart Writing Results to .csv file in data/output folder' + Style.RESET_ALL)
@@ -133,9 +148,9 @@ def _write_scan_report(leaks, status, partial_discovery=False):
     print(Fore.GREEN + 'End Writing Results to .csv file in data/output folder\n' + Style.RESET_ALL)
     if status:
         logging.warning("Report written with incomplete discovery")
-    if partial_discovery:
+    for warning in discovery_warnings:
         # Not a failure (the exit code stays), but the report covers fewer hosts than the providers know.
-        logging.warning("Report written with partial discovery: a provider returned only part of its records")
+        logging.warning("Report written with partial discovery: %s", warning)
     return status
 
 
@@ -160,7 +175,8 @@ def _write_early_report(leaks) -> int:
 def _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks):
     """Discovery and the website stages, which add their findings to `leaks`.
 
-    Returns the exit code and whether discovery was partial. Raises StageFailed or ScanInterrupted to end early.
+    Returns the exit code and the discovery warnings to repeat after the report. Raises StageFailed or ScanInterrupted
+    to end early.
     """
     status = 0
     FG, FY, S = Fore.GREEN, Fore.YELLOW, Style.RESET_ALL
@@ -170,7 +186,8 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
         report = scan_subdomain_report(domains=domains)
         if log_query_summary(report):
             status = 1
-        partial_discovery = any(result.partial for result in report)
+        # Partial answers and failed optional providers leave the exit code alone but are noted after the report.
+        discovery_warnings = discovery_notes(report)
         subdomains = [host for host in combined_values(r for r in report if r.kind == "hosts")
                       if host_in_scope(host, domains)]
         logging.info("Discovered subdomains in scope: %d", len(subdomains))
@@ -229,7 +246,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
     host_names_scaled = UrlPrioritizer().prioritize_urls(urls=host_names_normalized, limit=url_limit, scope=domains)
     logging.info(FG + "End Internal URL Scan\n" + S)
     if not host_names_scaled and not start_resources:
-        return status, partial_discovery
+        return status, discovery_warnings
 
     network_files_whitelist = list(start_resources)
     scanned_pages: set = set(link_pages)
@@ -281,7 +298,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
     logging.info(FG + f'End Network Resource Scan: {end1-start1:.2f} Seconds needed' + S)
 
     if not network_files_scaled:
-        return status, partial_discovery
+        return status, discovery_warnings
 
     worker = partial(process_chunks_for_credentialsearch)
 
@@ -332,7 +349,7 @@ def _scan_stages(killer, domains, url_limit, num_processes, host_connections, le
 
     end2 = time.perf_counter()
     logging.info(FG + f"End Credential Leak Candidates Scan: {end2 - start2:.2f} Seconds needed\n" + S)
-    return status, partial_discovery
+    return status, discovery_warnings
 
 
 def _run_scan(killer):
@@ -340,7 +357,11 @@ def _run_scan(killer):
         args = parse_arguments()
         if args.command == "coverage":
             return asyncio.run(run_coverage(args.domains, args.samples, args.source))
-        domains = ManageFiles().get_domains()
+        try:
+            domains = ManageFiles().get_domains()
+        except InvalidDomain as error:
+            logging.error("%s", error)
+            return 2
         if not domains:
             logging.error("No domains configured in credentialthreat/data/input/domains.txt")
             return 2
@@ -368,7 +389,7 @@ def _run_scan(killer):
         leaks = []  # redacted candidates of every stage
         with findings.kept():
             try:
-                status, partial_discovery = _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks)
+                status, discovery_warnings = _scan_stages(killer, domains, url_limit, num_processes, host_connections, leaks)
             except ScanInterrupted:
                 _write_early_report(leaks)
                 raise
@@ -378,7 +399,7 @@ def _run_scan(killer):
                 logging.error("Unexpected error in main process (%s)", type(e).__name__)
                 return _write_early_report(leaks)
             with killer.defer_pool_signals():
-                return _write_scan_report(leaks, status, partial_discovery)
+                return _write_scan_report(leaks, status, discovery_warnings)
 
     except Exception as e:
         logging.error("Unexpected error in main process (%s)", type(e).__name__)

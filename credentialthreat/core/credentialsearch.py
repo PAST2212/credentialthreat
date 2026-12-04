@@ -60,6 +60,24 @@ def is_key(match: re.Match, text: str) -> bool:
     return start >= 0 and not choice.search(text[max(0, start - KEY_LENGTH):start])
 
 
+NOT_ALPHANUMERIC = re.compile(r"[^a-z0-9]++")
+
+
+def names_its_key(match: re.Match, text: str) -> bool:
+    """Whether the value contains the field name that the assignment rule matched, ignoring case and separators.
+
+    Constant tables do this, as in {ACCESS_TOKEN:"access_token"} or {CLIENT_CREDENTIALS_GRANT:"client_credentials"}:
+    the value is the name in another spelling, no secret.
+    """
+    name = NOT_ALPHANUMERIC.sub("", text[slice(*match.span("label"))].lower())
+    return name in NOT_ALPHANUMERIC.sub("", text[slice(*match.span("value"))].lower())
+
+
+def is_candidate(match: re.Match, text: str) -> bool:
+    """Whether a match of the assignment rule is reported: its quoted name is a key and its value does not name it."""
+    return is_key(match, text) and not names_its_key(match, text)
+
+
 def script_imports(page: Page, scope) -> list[str]:
     """The in-scope modules a script that loaded (JavaScript, 2xx) imports, in order of appearance."""
     content_type = page.content_type
@@ -137,7 +155,9 @@ class ScanerCredentials:
             r"(?P<quote>\\{0,7}+['\"])" +  # The value ends with the same quote, backslashes included
             # Fetch API option credentials: "same-origin" and CORS mode "use-credentials", not secrets
             r"(?!(?:same-origin|use-credentials)(?P=quote))" +
-            r"(?P<value>[0-9a-zA-Z\-_=+/]{8,128})(?P=quote)"
+            r"(?P<value>[0-9a-zA-Z\-_=+/]{8,128})(?P=quote)" +
+            # Not compared, as in {credentials:"function"==typeof e}: the text is then no value of the key.
+            r"(?!\s*[=!]=)"
         )
         # The rule as written, matched case-insensitively (tests/measure_rules.py reads it).
         self.credential_pattern = r"(?P<label>" + base_pattern + assignment
@@ -158,7 +178,14 @@ class ScanerCredentials:
             # base64 JSON, such as a signed {"v":"1"} link parameter that filled a production report, is not a JWT.
             # The literal eyJ comes first, so the lookahead runs only where a header starts, not at every
             # position of a long base64 run.
-            'jwt': r'eyJ(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*',
+            # A JWT is a token of its own. After a letter, a digit, - or _, eyJ lies inside base64 (where a nested
+            # object of base64 JSON starts), unless an escape such as %22, %2522, \u0022, \x22 or \n ends there.
+            # Each start then searches only its own run, and a segment takes = only as padding at its end: with =
+            # anywhere in it, every eyJ of a long run searched to the run's end (30 KB took 1.8 s).
+            'jwt': (r'eyJ(?:(?<![A-Za-z0-9_-]eyJ)|(?<=%[0-9A-Fa-f]{2}eyJ)|(?<=%25[0-9A-Fa-f]{2}eyJ)'
+                    r'|(?<=\\u[0-9A-Fa-f]{4}eyJ)|(?<=\\x[0-9A-Fa-f]{2}eyJ)|(?<=\\[nrt]eyJ))'
+                    r'(?=hbGciO|[A-Za-z0-9_-]*?(?:ImFsZyI6|JhbGciO|iYWxnIj))'
+                    r'[A-Za-z0-9_-]++={0,2}\.[A-Za-z0-9_-]++={0,2}\.?[A-Za-z0-9-_.+/=]*'),
             # A JSON or JavaScript string writes a line break as \n or \r\n, and PHP's json_encode writes / as \/.
             # When that string is stored inside another one, each of them has more backslashes: up to eight before
             # n and r, up to seven before /. No other backslash is accepted.
@@ -187,7 +214,7 @@ class ScanerCredentials:
     def _findings(self, data: str) -> list[tuple[str, str]]:
         labels_by_span: dict[tuple[int, int], list[str]] = {}
         for match in self._assignment.finditer(fold_case(data)):
-            if not is_key(match, data):
+            if not is_candidate(match, data):
                 continue
             labels_by_span[match.span("value")] = [data[slice(*match.span("label"))].lower()]
         for pattern_name, pattern in self.additional_patterns.items():
