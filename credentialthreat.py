@@ -7,7 +7,7 @@ import sys
 from collections import Counter
 from functools import partial
 from colorama import Fore, Style
-from credentialthreat.core.files import ManageFiles
+from credentialthreat.core.files import InvalidDomain, ManageFiles
 from credentialthreat.core.coverage import PROVIDERS, run_coverage
 from credentialthreat.core.subdomainsearch import scan_subdomain_report
 from credentialthreat.core.discovery import combined_values, log_query_summary
@@ -342,7 +342,11 @@ def _run_scan(killer):
         args = parse_arguments()
         if args.command == "coverage":
             return asyncio.run(run_coverage(args.domains, args.samples, args.source))
-        domains = ManageFiles().get_domains()
+        try:
+            domains = ManageFiles().get_domains()
+        except InvalidDomain as error:
+            logging.error("%s", error)
+            return 2
         if not domains:
             logging.error("No domains configured in credentialthreat/data/input/domains.txt")
             return 2
