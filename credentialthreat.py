@@ -34,9 +34,14 @@ DISCOVERY_LIMITS = (
 
 def process_chunks_for_credentialsearch(arg):
     """Function that runs in each process"""
-    network_files_chunk, domains, host_connections = arg
-    # Run async code in a new event loop
-    return asyncio.run(ScanerCredentials(scope=domains, host_connections=host_connections).get_results(network_files_chunk))
+    try:
+        network_files_chunk, domains, host_connections = arg
+        # Run async code in a new event loop
+        scanner = ScanerCredentials(scope=domains, host_connections=host_connections)
+        return asyncio.run(scanner.get_results(network_files_chunk))
+    except (KeyboardInterrupt, SystemExit) as error:
+        # A BaseException would kill the worker without resolving its pool result.
+        raise RuntimeError("Credential worker interrupted") from error
 
 
 def process_chunks_for_networksearch(arg):
@@ -53,9 +58,14 @@ def process_chunks_for_networksearch(arg):
 
 def process_chunks_for_internallinks(arg):
     """Function that runs in each process"""
-    fqdns, tld_extract, domains, host_connections = arg
-    # Run async code in a new event loop
-    return asyncio.run(ScanerInternalLinks(scope=domains, host_connections=host_connections).get_results(fqdns, tld_extract))
+    try:
+        fqdns, tld_extract, domains, host_connections = arg
+        # Run async code in a new event loop
+        scanner = ScanerInternalLinks(scope=domains, host_connections=host_connections)
+        return asyncio.run(scanner.get_results(fqdns, tld_extract))
+    except (KeyboardInterrupt, SystemExit) as error:
+        # A BaseException would kill the worker without resolving its pool result.
+        raise RuntimeError("Link worker interrupted") from error
 
 
 def parse_arguments():
