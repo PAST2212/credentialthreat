@@ -23,6 +23,10 @@ def _daily_report() -> Path:
     return report
 
 
+class InvalidDomain(ValueError):
+    """A line of the domain file is no domain. The message names the file and the line, never the entry."""
+
+
 class ManageFiles:
     @staticmethod
     def _user_data(file: str) -> list:
@@ -37,7 +41,7 @@ class ManageFiles:
                 continue
             host = dns_name(entry)
             if not host or not SUFFIXES(host).top_domain_under_public_suffix:
-                raise ValueError(f"Invalid domain in {file} on line {line_number}")
+                raise InvalidDomain(f"Invalid domain in {file} on line {line_number}")
             domains.append(host)
         return domains
 

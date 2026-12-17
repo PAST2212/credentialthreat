@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from yarl import URL
 
+from credentialthreat.core import findings
 from credentialthreat.core.website import DestinationBlocked, canonical_url, join_url, url_in_scope
 
 
@@ -286,13 +287,15 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
     byte and is not UTF-16, and bodies are cut at ``max_bytes``. When a body ends early and no later attempt reads it
     to the end, the longest part that was received is returned and counted as ``truncated``. A 2xx part also wins over
     a complete error page. Error-status bodies are returned for scanning but counted as ``HTTP <status> read``, not
-    ``ok`` or ``truncated``. Each call adds exactly one entry to ``outcomes``.
+    ``ok`` or ``truncated``. A URL that another request of the scan has requested, in any worker, is not requested
+    again and counts as ``already requested``. Each call adds exactly one entry to ``outcomes``.
     """
     outcomes = outcomes if outcomes is not None else Counter()
     sleep = sleep or asyncio.sleep
     connect_timeouts = 0
     cookies = None  # set by this request's redirects, for sites that redirect until their cookie comes back
     part = None  # the longest body received from this URL before the connection ended
+    requested = set()  # URLs of this call; a redirect back to one of them goes on, as a cookie check needs
 
     def incomplete(reason: str, answer: Page | None = None) -> Page | None:
         """End with the part if it holds text, else with the answer, counted as the reason."""
@@ -308,6 +311,12 @@ async def fetch_text(session, url: str, headers: dict, *, scope=(), limiter=None
         return page
 
     for _hop in range(MAX_REDIRECTS + 1):
+        key = canonical_url(url) or url
+        if key not in requested:
+            # Two URLs that redirect to one page would read it twice and report each finding in it twice.
+            if not findings.first_request(key):
+                return incomplete("already requested")
+            requested.add(key)
         attempt = 0
         while True:
             attempt += 1

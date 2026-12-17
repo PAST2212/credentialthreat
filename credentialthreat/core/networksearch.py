@@ -22,6 +22,12 @@ from credentialthreat.core.website import (URL_PADDING, PublicDestinationConnect
 logger = logging.getLogger(__name__)
 
 
+REQUIRE = r'require\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)'
+# require() names a module. As in RequireJS, the name is an address only when it starts with / (or //), has a
+# protocol or ends in .js; a package name such as "lodash" or "./cfg" needs a bundler or a loader configuration.
+REQUIRED_ADDRESS = re.compile(r"^(?:/|[a-z][a-z0-9+.-]*:)|\.js(?:[?#]|$)", re.IGNORECASE)
+
+
 def is_translation(link: Tag) -> bool:
     """A <link rel="alternate" hreflang> names the page in another language, with the same scripts and values.
 
@@ -132,10 +138,11 @@ class ScanerNetworkResources:
             if tag.name == "script" and "src" not in tag.attrs and (script_text := tag.text):  # inline script
                 # ES module imports, then the script loaders whose argument is a plain URL
                 references = module_imports(script_text)
-                for pattern in (r'require\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)',
-                                r'importScripts\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)',
-                                r'loadScript\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)'):
-                    references.extend(match.group(1) for match in re.finditer(pattern, script_text))
+                for pattern, is_address in ((REQUIRE, REQUIRED_ADDRESS.search),
+                                            (r'importScripts\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)', bool),
+                                            (r'loadScript\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)', bool)):
+                    references.extend(match.group(1) for match in re.finditer(pattern, script_text)
+                                      if is_address(match.group(1)))
                 for reference in references:
                     if imported_url := resolve_reference(base_url, reference, domains_input):
                         results.append(ScrapNetworkUrls(url, imported_url))

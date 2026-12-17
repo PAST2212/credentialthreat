@@ -14,9 +14,17 @@ from credentialthreat.core.fetch import get_header  # noqa: F401  (used by recon
 
 
 def get_workers() -> int:
+    """One worker per physical core but one, and at least one.
+
+    psutil cannot count physical cores on every platform; the logical count stands in for it then.
+    """
     cpu_count = psutil.cpu_count(logical=False)
-    print(f"{cpu_count} Physical cores detected")
-    worker = cpu_count - 1
+    if cpu_count:
+        print(f"{cpu_count} Physical cores detected")
+    else:
+        cpu_count = psutil.cpu_count() or 1
+        print(f"Physical cores unknown, {cpu_count} logical cores detected")
+    worker = max(1, cpu_count - 1)
     print(f"Use {worker} CPU Cores for multiprocessing")
     return int(worker)
 

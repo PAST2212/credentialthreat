@@ -1,9 +1,11 @@
 """Redacted findings that the workers save as they make them, so that a scan that ends early can report them.
 
-A stage hands each worker one chunk, and a chunk returns its findings only when it ends.
+A stage hands each worker one chunk, and a chunk returns its findings only when it ends. The same folder records the
+URLs requested so far, so that no page is read twice in one scan.
 """
 
 from contextlib import contextmanager
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +47,25 @@ def save(finding: tuple) -> None:
             stream.write(json.dumps(finding) + "\n")
     except OSError as exc:
         logger.error("Finding could not be saved (%s)", type(exc).__name__)
+
+
+def first_request(url: str) -> bool:
+    """Whether no process of this scan has requested the URL before; outside a scan, always.
+
+    Two URLs that redirect to one page would read it twice, in any worker and any stage. The record is an empty file
+    named after a hash of the URL, so it names no address, and creating it fails when it exists: of two workers that
+    reach the URL at once, one goes on.
+    """
+    if _folder is None:
+        return True
+    name = hashlib.blake2b(url.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest() + ".requested"
+    try:
+        os.close(os.open(_folder / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        return False
+    except OSError as exc:  # the request goes on without the record
+        logger.error("Request could not be recorded (%s)", type(exc).__name__)
+    return True
 
 
 def saved() -> list[tuple]:
